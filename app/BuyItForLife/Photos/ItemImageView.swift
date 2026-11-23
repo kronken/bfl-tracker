@@ -26,29 +26,37 @@ struct ItemImageView: View {
     var cornerRadius: CGFloat
     /// Size of the category icon in the no-photo state.
     var iconSize: CGFloat = 24
+    /// Fill and crop (lists, cards), or show the whole photo (the viewer).
+    var fillsFrame = true
 
     @State private var image: UIImage?
 
     var body: some View {
-        ZStack {
-            Rectangle().fill(tint)
-            if let image {
-                if content.isCutout {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFit()
-                        .padding(cutoutPadding)
-                } else {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFill()
+        // The rectangle sets the size; the photo is laid over it, so a filled
+        // photo that isn't square is cropped instead of growing the view.
+        Rectangle().fill(tint)
+            .overlay {
+                if let image {
+                    if content.isCutout {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFit()
+                            .padding(cutoutPadding)
+                    } else if fillsFrame {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFill()
+                    } else {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFit()
+                    }
+                } else if content.imageData == nil {
+                    CategoryIcon(iconName: content.iconName, size: iconSize)
+                        .foregroundStyle(.textSecondary)
                 }
-            } else if content.imageData == nil {
-                CategoryIcon(iconName: content.iconName, size: iconSize)
-                    .foregroundStyle(.textSecondary)
             }
-        }
-        .clipShape(.rect(cornerRadius: cornerRadius))
+            .clipShape(.rect(cornerRadius: cornerRadius))
         .task(id: content.imageData) {
             image = await ImageCache.shared.image(for: content.imageData)
         }
