@@ -79,6 +79,12 @@ final class Item {
     var enabledCareActions: [CareAction]? = []
     @Relationship(deleteRule: .cascade, inverse: \CareLogEntry.item) var careLog: [CareLogEntry]? = []
 
+    // Patina journal
+    /// While on, the newest journal photo is the item's photo. Off for every
+    /// existing item; turning it off keeps the journal.
+    var tracksPatina: Bool = false
+    @Relationship(deleteRule: .cascade, inverse: \PatinaEntry.item) var patinaEntries: [PatinaEntry]? = []
+
     init(
         name: String,
         starter: StarterCategory = .other,

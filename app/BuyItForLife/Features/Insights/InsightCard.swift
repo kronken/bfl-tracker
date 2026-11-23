@@ -3,6 +3,9 @@ import SwiftUI
 /// The day's insight at the top of Insights: category, title, detail.
 struct InsightCard: View {
     var insight: DailyInsight
+    /// Then and now for patina anniversaries and milestones.
+    var patinaPhotos: [PatinaEntry] = []
+    var item: Item?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -23,6 +26,18 @@ struct InsightCard: View {
                     .font(.rowDetail)
                     .foregroundStyle(.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if let item, !patinaPhotos.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(patinaPhotos) { entry in
+                        ItemImageView(content: entry.imageContent(name: item.name, iconName: item.categoryIconName),
+                                      cornerRadius: Radius.tile, iconSize: 28)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 130)
+                            .overlay(alignment: .bottomLeading) { PatinaCaption(entry: entry).padding(8) }
+                    }
+                }
+                .padding(.top, 6)
             }
         }
         .card()

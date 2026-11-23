@@ -25,15 +25,21 @@ struct DraftPhoto: Equatable {
 
     init?(item: Item) {
         guard let original = item.photoOriginal else { return nil }
+        self.init(original: original, cutout: item.photoCutout, usesCutout: item.usesCutout && item.photoCutout != nil,
+                  thumbnail: item.thumbnail, tint: item.tintHex)
+    }
+
+    /// A stored photo: the thumbnail and tint belong to the chosen version.
+    init(original: Data, cutout: Data?, usesCutout: Bool, thumbnail: Data?, tint: String?) {
         self.original = original
-        cutout = item.photoCutout
-        usesCutout = item.usesCutout && item.photoCutout != nil
+        self.cutout = cutout
+        self.usesCutout = usesCutout
         if usesCutout {
-            cutoutThumbnail = item.thumbnail
-            cutoutTint = item.tintHex
+            cutoutThumbnail = thumbnail
+            cutoutTint = tint
         } else {
-            originalThumbnail = item.thumbnail
-            originalTint = item.tintHex
+            originalThumbnail = thumbnail
+            originalTint = tint
         }
     }
 
@@ -82,6 +88,21 @@ struct ItemDraft: Equatable {
     var notes = ""
     var photo: DraftPhoto?
 
+    /// Patina journal. While on, the form shows the journal's photo instead
+    /// of the photo picker.
+    var tracksPatina = false
+    var hasPatinaEntries = false
+    /// How a new journal starts, chosen when tracking is turned on for an
+    /// item that has a photo but no entries yet.
+    var journalStart: JournalStart?
+
+    enum JournalStart: Equatable {
+        /// The current photo becomes the first entry.
+        case currentPhoto(date: Date, wears: Int)
+        /// The current photo stays until the first journal photo.
+        case empty
+    }
+
     var isSold = false
     var soldPriceText = ""
     var soldDate = Date.now
@@ -119,6 +140,8 @@ struct ItemDraft: Equatable {
         conditions = item.conditions
         notes = item.notes
         photo = DraftPhoto(item: item)
+        tracksPatina = item.tracksPatina
+        hasPatinaEntries = !(item.patinaEntries ?? []).isEmpty
         if let soldDate = item.soldDate {
             isSold = true
             self.soldDate = soldDate
@@ -168,6 +191,7 @@ struct ItemDraft: Equatable {
         item.maxTempC = maxTempC
         item.conditions = conditions
         item.notes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        item.tracksPatina = tracksPatina
 
         if isSold {
             item.soldDate = soldDate

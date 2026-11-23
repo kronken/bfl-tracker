@@ -32,6 +32,7 @@ enum DemoData {
         ClothingCategory.ensureSetup(in: container.mainContext, defaults: UserDefaults(suiteName: "demo-\(UUID())")!)
         if UserDefaults.standard.bool(forKey: "demoCare") { insertTypesAndCare(into: container.mainContext) }
         if UserDefaults.standard.bool(forKey: "demoWearMix") { mixWears(in: container.mainContext) }
+        if UserDefaults.standard.bool(forKey: "demoPatina") { insertPatina(into: container.mainContext) }
         if isLarge { insertLargeWardrobe(into: container.mainContext) }
         try? container.mainContext.save()
         return container
@@ -271,6 +272,51 @@ enum DemoData {
                 if pick > 0 { worn[index] = group[(pick + month) % group.count] }
                 log.items = worn
             }
+        }
+    }
+
+    /// `-demoPatina YES`: patina journals for the boots (five photos, the
+    /// last seven months ago, so the nudge shows) and the jeans (one photo).
+    private static func insertPatina(into context: ModelContext) {
+        let items = (try? context.fetch(FetchDescriptor<Item>())) ?? []
+        let calendar = Calendar.current
+        let journals: [(name: String, colors: [UInt32], monthsAgo: [Int])] = [
+            ("Leather work boots", [0xC98B4F, 0xB57840, 0x9C6334, 0x84512A, 0x6A3F22], [26, 19, 14, 10, 7]),
+            ("Raw denim jeans", [0x27365C], [5]),
+        ]
+        for journal in journals {
+            guard let item = items.first(where: { $0.name == journal.name }) else { continue }
+            item.tracksPatina = true
+            for (color, months) in zip(journal.colors, journal.monthsAgo) {
+                let date = max(item.purchaseDate, calendar.date(byAdding: .month, value: -months, to: .now) ?? .now)
+                let entry = PatinaEntry(date: date, wearCount: item.patinaWears(at: date))
+                context.insert(entry)
+                entry.item = item
+                if let image = patinaImage(color: color),
+                   let original = PhotoProcessor.render(image, maxSide: 1200, opaque: true),
+                   let thumb = PhotoProcessor.render(image, maxSide: 600, opaque: true) {
+                    entry.photoOriginal = PhotoProcessor.encode(original, hasAlpha: false)
+                    entry.thumbnail = PhotoProcessor.encode(thumb, hasAlpha: false)
+                    entry.tintHex = "#1A1612"
+                }
+            }
+            item.applyLatestPatinaPhoto()
+        }
+    }
+
+    /// A made-up patina photo: a boot-ish shape in `color` on a dark ground.
+    private static func patinaImage(color: UInt32) -> UIImage? {
+        let size = CGSize(width: 1200, height: 900)
+        return UIGraphicsImageRenderer(size: size).image { context in
+            let cg = context.cgContext
+            UIColor(red: 0.09, green: 0.08, blue: 0.07, alpha: 1).setFill()
+            cg.fill(CGRect(origin: .zero, size: size))
+            UIColor(red: CGFloat((color >> 16) & 0xFF) / 255, green: CGFloat((color >> 8) & 0xFF) / 255,
+                    blue: CGFloat(color & 0xFF) / 255, alpha: 1).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 360, y: 150, width: 260, height: 520), cornerRadius: 40).fill()
+            UIBezierPath(roundedRect: CGRect(x: 360, y: 480, width: 520, height: 220), cornerRadius: 90).fill()
+            UIColor(white: 0.08, alpha: 1).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 340, y: 690, width: 560, height: 50), cornerRadius: 12).fill()
         }
     }
 

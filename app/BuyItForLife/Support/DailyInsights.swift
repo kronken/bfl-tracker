@@ -178,7 +178,9 @@ extension Item {
             careLog: (careLog ?? []).compactMap { entry in
                 entry.action.map { InsightItem.CareEntry(actionID: $0.id, actionName: $0.name,
                                                          isWashing: $0.isBuiltInWashing, date: entry.date) }
-            }
+            },
+            tracksPatina: tracksPatina,
+            patina: (patinaEntries ?? []).map { InsightItem.PatinaPoint(id: $0.id, date: $0.date, wearCount: $0.wearCount) }
         )
     }
 }

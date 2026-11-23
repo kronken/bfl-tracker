@@ -14,6 +14,27 @@ struct ItemDetailView: View {
     @State private var confirmDelete = false
     @State private var repairSheet: RepairSheetTarget?
     @State private var pieceSheet: PieceSheetTarget?
+    @State private var patinaPair = PatinaPair()
+    @State private var patinaSheet: PatinaSheetTarget?
+    @State private var patinaViewer: PatinaViewerTarget?
+
+    /// Which patina sheet is open: a new photo or an existing one.
+    private enum PatinaSheetTarget: Identifiable {
+        case new
+        case edit(PatinaEntry)
+
+        var id: String {
+            switch self {
+            case .new: "new"
+            case .edit(let entry): entry.id.uuidString
+            }
+        }
+    }
+
+    /// The photo the viewer opens at.
+    private struct PatinaViewerTarget: Identifiable {
+        var id: UUID
+    }
 
     /// Which repair sheet is open: a new repair or an existing one.
     private enum RepairSheetTarget: Identifiable {
@@ -86,6 +107,7 @@ struct ItemDetailView: View {
             VStack(alignment: .leading, spacing: 16) {
                 hero
                 titleBlock
+                if item.tracksPatina { patinaCard }
                 detailsCard
                 costCard(stats)
                 statTiles(stats)
@@ -141,6 +163,24 @@ struct ItemDetailView: View {
             case .edit(let repair): RepairSheet(item: item, repair: repair)
             }
         }
+        .sheet(item: $patinaSheet) { target in
+            switch target {
+            case .new: PatinaEntrySheet(item: item)
+            case .edit(let entry): PatinaEntrySheet(item: item, entry: entry)
+            }
+        }
+        .fullScreenCover(item: $patinaViewer) { target in
+            PatinaViewer(item: item, startID: target.id) { entry in
+                patinaPair = PatinaPair(olderID: entry.id, newerID: nil)
+            } onEdit: { entry in
+                patinaViewer = nil
+                // The sheet can only open once the viewer has gone.
+                Task {
+                    try? await Task.sleep(for: .milliseconds(450))
+                    patinaSheet = .edit(entry)
+                }
+            }
+        }
         .sheet(item: $pieceSheet) { target in
             switch target {
             case .add: PieceEventSheet(item: item, mode: .add)
@@ -156,6 +196,8 @@ struct ItemDetailView: View {
             case "editRepair": if let repair = item.sortedRepairs.first { repairSheet = .edit(repair) }
             case "add": pieceSheet = .add
             case "retire": pieceSheet = .retire
+            case "patina": patinaSheet = .new
+            case "patinaViewer": if let first = item.patinaJournal.first { patinaViewer = PatinaViewerTarget(id: first.id) }
             default: break
             }
         }
@@ -186,8 +228,20 @@ struct ItemDetailView: View {
             if item.isMultiPiece { PieceCountBadge(count: item.piecesInUse, large: true).padding(12) }
         }
         .overlay(alignment: .bottomTrailing) {
-            GlassIconButton(systemImage: "camera", accessibilityLabel: "Change photo") { showEdit = true }
-                .padding(12)
+            // With a patina journal, a new photo is a journal entry.
+            GlassIconButton(systemImage: "camera",
+                            accessibilityLabel: item.tracksPatina ? "Add patina photo" : "Change photo") {
+                if item.tracksPatina { patinaSheet = .new } else { showEdit = true }
+            }
+            .padding(12)
+        }
+    }
+
+    private var patinaCard: some View {
+        PatinaCard(item: item, pair: $patinaPair) {
+            patinaSheet = .new
+        } onOpen: { entry in
+            patinaViewer = PatinaViewerTarget(id: entry.id)
         }
     }
 

@@ -5,7 +5,7 @@ import SwiftUI
 enum AppSchema {
     static let models: [any PersistentModel.Type] = [
         Item.self, DayLog.self, Repair.self, PieceEvent.self, Occasion.self, Brand.self, Store.self,
-        ClothingCategory.self, ItemType.self, CareAction.self, CareLogEntry.self,
+        ClothingCategory.self, ItemType.self, CareAction.self, CareLogEntry.self, PatinaEntry.self,
     ]
 }
 

@@ -30,6 +30,7 @@ struct ItemFormView: View {
     @State private var showBrandPicker = false
     @State private var showMadeIn = false
     @State private var showStorePicker = false
+    @State private var showStartJournal = false
     @State private var showNewCategory = false
     @State private var showNewType = false
     @State private var showNewCareAction = false
@@ -62,12 +63,17 @@ struct ItemFormView: View {
             ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    PhotoSection(
-                        photo: $draft.photo,
-                        isProcessing: $isProcessingPhoto,
-                        name: draft.name,
-                        iconName: selectedCategory?.iconName ?? ClothingCategory.genericIcon
-                    )
+                    if draft.tracksPatina {
+                        patinaPhotoTile
+                    } else {
+                        PhotoSection(
+                            photo: $draft.photo,
+                            isProcessing: $isProcessingPhoto,
+                            name: draft.name,
+                            iconName: selectedCategory?.iconName ?? ClothingCategory.genericIcon
+                        )
+                    }
+                    patinaSection
                     itemSection
                     categorySection
                     if selectedCategory != nil { typeSection }
@@ -122,6 +128,14 @@ struct ItemFormView: View {
         .sheet(isPresented: $showBrandPicker) {
             BrandPicker(selectedID: draft.brandID, item: draftImageContent) { draft.brandID = $0?.id }
         }
+        .sheet(isPresented: $showStartJournal, onDismiss: {
+            // Closed without choosing: tracking stays off.
+            if draft.journalStart == nil && !draft.hasPatinaEntries { draft.tracksPatina = false }
+        }) {
+            StartJournalSheet(photo: draftImageContent, suggestedDate: editingItem?.createdAt ?? .now,
+                              earliestDate: Calendar.current.startOfDay(for: draft.purchaseDate),
+                              wearsAt: draftWears(at:)) { draft.journalStart = $0 }
+        }
         .sheet(isPresented: $showStorePicker) {
             StorePicker(selectedID: draft.storeID, item: draftImageContent) { draft.storeID = $0?.id }
         }
@@ -136,6 +150,71 @@ struct ItemFormView: View {
             OccasionSheet(mode: .new(item: draftImageContent)) { created in
                 draft.occasionIDs.insert(created.id)
             }
+        }
+    }
+
+    // MARK: Patina
+
+    private var editingItem: Item? {
+        if case .edit(let item) = mode { item } else { nil }
+    }
+
+    /// Wears by `date` with the form's current "Worn so far" and purchase date.
+    private func draftWears(at date: Date) -> Int {
+        PatinaMath.wears(at: date, loggedDayKeys: editingItem?.loggedDayKeys ?? [],
+                         priorWearCount: draft.priorWearCount, purchaseDate: draft.purchaseDate,
+                         createdAt: editingItem?.createdAt ?? .now)
+    }
+
+    private var patinaSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionLabel("Patina")
+            ToggleRow(label: "Track patina", detail: "Photos over time, for leather, denim and waxed cotton",
+                      isOn: Binding(get: { draft.tracksPatina }, set: setTracksPatina))
+                .card(padding: nil)
+            if draft.tracksPatina {
+                Text("Turning it off later keeps the journal, and the item keeps its latest photo.")
+                    .font(.footnote)
+                    .foregroundStyle(.textSecondary)
+                    .padding(.horizontal, 4)
+            }
+        }
+    }
+
+    private func setTracksPatina(_ on: Bool) {
+        draft.tracksPatina = on
+        if !on {
+            draft.journalStart = nil
+        } else if draft.photo != nil && !draft.hasPatinaEntries {
+            showStartJournal = true
+        }
+    }
+
+    /// Instead of the photo picker while tracking: the journal is where
+    /// photos come from.
+    private var patinaPhotoTile: some View {
+        HStack(spacing: 14) {
+            ItemImageView(content: draftImageContent, cornerRadius: Radius.tile, iconSize: 26)
+                .frame(width: 72, height: 72)
+            Text(patinaTileText)
+                .font(.rowDetail)
+                .foregroundStyle(.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .card(padding: nil)
+    }
+
+    private var patinaTileText: String {
+        if draft.hasPatinaEntries {
+            return "The photo comes from the patina journal: always the newest entry. Add photos on the item screen."
+        }
+        switch draft.journalStart {
+        case .currentPhoto: return "This photo starts the journal. Add new photos on the item screen."
+        case .empty where draft.photo != nil:
+            return "This photo stays until your first journal photo. Add photos on the item screen."
+        default: return "Add journal photos on the item screen once the item is saved. The newest one becomes its photo."
         }
     }
 
@@ -558,6 +637,7 @@ struct ItemFormView: View {
         await draft.apply(to: item)
         item.brand = selectedBrand
         item.store = draft.isGift ? nil : selectedStore
+        startPatinaJournal(for: item)
         item.setCategory(selectedCategory)
         item.itemType = draft.typeID.flatMap { id in selectedCategory?.types?.first { $0.id == id } }
         item.enabledCareActions = careActions.filter { draft.careActionIDs.contains($0.id) }
@@ -568,6 +648,20 @@ struct ItemFormView: View {
         isSaving = false
         onSave(item)
         dismiss()
+    }
+
+    /// Starts the journal with the current photo, when that was chosen, and
+    /// keeps the item's photo the newest journal photo.
+    private func startPatinaJournal(for item: Item) {
+        guard item.tracksPatina else { return }
+        if (item.patinaEntries ?? []).isEmpty, case .currentPhoto(let date, let wears) = draft.journalStart,
+           item.photoOriginal != nil {
+            let entry = PatinaEntry(date: date, wearCount: wears)
+            modelContext.insert(entry)
+            entry.copyPhoto(from: item)
+            entry.item = item
+        }
+        item.applyLatestPatinaPhoto()
     }
 
     /// Identical pieces: turning the switch on starts the log with one

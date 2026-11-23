@@ -5,7 +5,7 @@ import Foundation
 // shames. All wording lives in `InsightCopy` at the bottom.
 
 nonisolated enum InsightRules {
-    static let all: [any InsightRule] = starter + kindsAndCare
+    static let all: [any InsightRule] = starter + kindsAndCare + patina
 
     static let starter: [any InsightRule] = [
         // Value & milestones
@@ -129,7 +129,8 @@ nonisolated struct RoundWearsRule: InsightRule {
     }
 
     func evaluate(_ c: InsightContext) -> InsightCandidate? {
-        guard let item = c.owned.filter({ $0.wasWorn(on: c.todayKey) && Self.isRound($0.stats.wearCount) })
+        // Journal items get the patina milestone instead, with photos.
+        guard let item = c.owned.filter({ !$0.hasPatinaJournal && $0.wasWorn(on: c.todayKey) && Self.isRound($0.stats.wearCount) })
             .max(by: { $0.stats.wearCount < $1.stats.wearCount }) else { return nil }
         let wears = item.stats.wearCount
         return InsightCandidate(
@@ -147,7 +148,8 @@ nonisolated struct AnniversaryRule: InsightRule {
     let minimumData = DataRequirement.none
 
     func evaluate(_ c: InsightContext) -> InsightCandidate? {
-        let found = c.owned.compactMap { item -> (InsightItem, years: Int, offset: Int, date: Date)? in
+        // Journal items get the patina anniversary instead, with photos.
+        let found = c.owned.filter { !$0.hasPatinaJournal }.compactMap { item -> (InsightItem, years: Int, offset: Int, date: Date)? in
             let bought = c.calendar.startOfDay(for: item.purchaseDate)
             // The anniversary nearest today: this year's, or last/next year's around New Year.
             let years = c.calendar.dateComponents([.year], from: bought, to: c.startOfToday).year ?? 0

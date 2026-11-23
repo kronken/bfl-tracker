@@ -8,7 +8,7 @@ import Foundation
 
 nonisolated enum InsightCategory: String, CaseIterable, Codable, Sendable {
     // `care` keeps its stored value; it's now titled for repairs, second-hand and gifts.
-    case value, habits, weather, brands, care, types, careLog, buyLess
+    case value, habits, weather, brands, care, types, careLog, buyLess, patina
 
     var title: String {
         switch self {
@@ -20,6 +20,7 @@ nonisolated enum InsightCategory: String, CaseIterable, Codable, Sendable {
         case .types: "Kinds of items"
         case .careLog: "Care"
         case .buyLess: "Buy less"
+        case .patina: "Patina"
         }
     }
 
@@ -34,12 +35,13 @@ nonisolated enum InsightCategory: String, CaseIterable, Codable, Sendable {
         case .types: "How many of one kind, and which gets worn"
         case .careLog: "Washing, waxing, oiling and how often"
         case .buyLess: "Days without buying, budgets"
+        case .patina: "Anniversaries, wear milestones and new-photo reminders"
         }
     }
 
     /// Categories with their own switch in Settings. Buy less follows the
     /// buy-less goals instead.
-    static let switchable: [InsightCategory] = [.value, .habits, .weather, .brands, .care, .types, .careLog]
+    static let switchable: [InsightCategory] = [.value, .habits, .weather, .brands, .care, .types, .careLog, .patina]
 }
 
 // MARK: - Context
@@ -83,6 +85,15 @@ nonisolated struct InsightItem: Sendable {
     var conditions: WeatherConditions = .all
     var repairs: [Repair] = []
     var careLog: [CareEntry] = []
+    /// Patina journal: tracking on, and its photos' dates and wears.
+    var tracksPatina = false
+    var patina: [PatinaPoint] = []
+
+    struct PatinaPoint: Sendable {
+        var id: UUID
+        var date: Date
+        var wearCount: Int
+    }
 
     var purchaseDate: Date { stats.purchaseDate }
 }

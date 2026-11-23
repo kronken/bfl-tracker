@@ -63,7 +63,9 @@ struct InsightsView: View {
     private var dailyInsight: some View {
         if settings.insightsEnabled, let insight = insights.today, !insight.isEmpty {
             if let id = insight.relatedItemId, let item = items.first(where: { $0.id == id }) {
-                NavigationLink(value: item) { InsightCard(insight: insight) }
+                NavigationLink(value: item) {
+                    InsightCard(insight: insight, patinaPhotos: Self.patinaPhotos(for: insight, item: item), item: item)
+                }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(.isButton)
                     .accessibilityHint("Opens \(item.name)")
@@ -78,6 +80,15 @@ struct InsightsView: View {
                     .padding(.vertical, -8)
             }
         }
+    }
+
+    /// First and newest journal photo for patina anniversaries and
+    /// milestones; just the newest when there's only one.
+    static func patinaPhotos(for insight: DailyInsight, item: Item) -> [PatinaEntry] {
+        guard ["patinaAnniversary", "patinaMilestone"].contains(insight.ruleId), item.tracksPatina else { return [] }
+        let journal = item.patinaJournal
+        guard let first = journal.first, let last = journal.last else { return [] }
+        return first.id == last.id ? [last] : [first, last]
     }
 
     private var subtitle: String {
