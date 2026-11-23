@@ -78,20 +78,30 @@ struct PatinaCard: View {
                     addButton
                 }
             } else if let only = journal.first {
-                Button { onOpen(only) } label: {
-                    ItemImageView(content: only.imageContent(name: item.name, iconName: item.categoryIconName, full: true),
-                                  cornerRadius: Radius.tile, iconSize: 40)
-                        .frame(height: 200)
-                        .overlay(alignment: .bottomLeading) { caption(only, letter: nil).padding(10) }
-                }
-                .buttonStyle(.plain)
-                HStack {
-                    Text("Add another photo later to compare.")
-                        .font(.footnote)
-                        .foregroundStyle(.textSecondary)
+                // The big photo above already shows it, so just a thumbnail here.
+                HStack(spacing: 12) {
+                    Button { onOpen(only) } label: {
+                        ItemImageView(content: only.imageContent(name: item.name, iconName: item.categoryIconName),
+                                      cornerRadius: Radius.thumb, iconSize: 18)
+                            .frame(width: 58, height: 58)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Patina photo, \(only.date.formatted(date: .abbreviated, time: .omitted))")
+                    .accessibilityHint("Opens the photo")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(only.date.formatted(date: .abbreviated, time: .omitted))
+                            .font(.rowDetail.weight(.semibold))
+                            .foregroundStyle(.textPrimary)
+                        Text(PatinaCopy.wears(only.wearCount))
+                            .font(.number(.subheadline, weight: .regular))
+                            .foregroundStyle(.textSecondary)
+                    }
                     Spacer(minLength: 8)
                     addButton
                 }
+                Text("Add another photo later to compare.")
+                    .font(.footnote)
+                    .foregroundStyle(.textSecondary)
             } else {
                 HStack {
                     Text("Add the first photo to start the journal.")
@@ -113,6 +123,8 @@ struct PatinaCard: View {
                 .padding(.horizontal, 14)
                 .frame(minHeight: 36)
                 .background(.accentGold, in: .capsule)
+                .lineLimit(1)
+                .fixedSize()
         }
         .buttonStyle(.plain)
     }
@@ -160,10 +172,6 @@ struct PatinaCard: View {
             .foregroundStyle(.appBackground)
             .frame(width: 18, height: 18)
             .background(.textPrimary, in: .circle)
-    }
-
-    private func caption(_ entry: PatinaEntry, letter: String?) -> some View {
-        PatinaCaption(entry: entry, letter: letter)
     }
 }
 
