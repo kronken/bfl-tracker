@@ -20,13 +20,17 @@ struct WardrobeView: View {
     @Query(sort: \Item.purchaseDate, order: .reverse) private var items: [Item]
     @Query private var brands: [Brand]
     @Query private var categories: [ClothingCategory]
+    @Query private var stores: [Store]
 
+    /// Remembered on this device.
+    @AppStorage("wardrobeSort") private var sort: WardrobeSort = .newest
     @State private var shelf: Shelf = .owned
     @State private var filter: Filter = .all
     @State private var typeFilter: TypeFilter = .all
-    /// Brand filter for this session only; combines with `filter`.
-    @State private var brandID: UUID?
-    @State private var showBrandFilter = false
+    /// The filter sheet's choices, for this session only; combine with `filter`.
+    @State private var filters = WardrobeFilters()
+    /// The open filter sheet, and the list it opens on (debug).
+    @State private var filterSheet: FilterSheetRequest?
     @State private var search = ""
     @State private var showNewItem = false
     @State private var editing: Item?
@@ -58,6 +62,7 @@ struct WardrobeView: View {
                     } else {
                         categoryChips
                         typeChips
+                        filterTokens
                         grid
                     }
                 }
@@ -71,19 +76,25 @@ struct WardrobeView: View {
         .onChange(of: shelf) {
             filter = .all
             typeFilter = .all
-            // Keep the brand only if it has items in the new tab.
-            if let brandID, shelf != .toSell, !onShelf.contains(where: { $0.brand?.id == brandID }) {
-                self.brandID = nil
+            // Keep a brand, country or store only if it has items in the new tab.
+            guard shelf != .toSell else { return }
+            let facts = onShelf.map(\.wardrobeFacts)
+            if let id = filters.brandID, !facts.contains(where: { $0.brandID == id }) { filters.brandID = nil }
+            if let code = filters.madeInCountryCode, !facts.contains(where: { $0.madeInCountryCode == code }) {
+                filters.madeInCountryCode = nil
             }
+            if let id = filters.storeID, !facts.contains(where: { $0.storeID == id }) { filters.storeID = nil }
         }
         .onChange(of: brands.map(\.id)) {
             // The brand was deleted.
-            if let brandID, !brands.contains(where: { $0.id == brandID }) { self.brandID = nil }
+            if let id = filters.brandID, !brands.contains(where: { $0.id == id }) { filters.brandID = nil }
         }
-        .sheet(isPresented: $showBrandFilter) {
-            BrandFilterSheet(items: onShelf, brands: brands, selectedID: brandID) { id in
-                withAnimation(.snappy(duration: 0.2)) { brandID = id }
-            }
+        .onChange(of: stores.map(\.id)) {
+            if let id = filters.storeID, !stores.contains(where: { $0.id == id }) { filters.storeID = nil }
+        }
+        .sheet(item: $filterSheet) { request in
+            WardrobeFilterSheet(facts: unfiltered.map(\.wardrobeFacts), brands: brands, stores: stores,
+                                filters: $filters.animation(.snappy(duration: 0.2)), initialFacet: request.facet)
         }
         #if DEBUG
         // `-openItemForm new|edit|<name prefix>` or `-openItemDetail` on launch, for screenshots.
@@ -100,11 +111,23 @@ struct WardrobeView: View {
             case "sold": shelf = .sold
             default: break
             }
-            // `-wardrobeBrand <name>` filters by that brand; `-openBrandFilter YES` opens the sheet.
-            if let name = UserDefaults.standard.string(forKey: "wardrobeBrand") {
-                brandID = brands.first { $0.name == name }?.id
+            // Filters: `-wardrobeBrand <name>`, `-wardrobeStore <name>`, `-wardrobeMadeIn <code>`,
+            // `-wardrobeAcquisition new|secondHand|gift`. Sort: `-wardrobeSort mostWorn` (AppStorage).
+            let defaults = UserDefaults.standard
+            if let name = defaults.string(forKey: "wardrobeBrand") { filters.brandID = brands.first { $0.name == name }?.id }
+            if let name = defaults.string(forKey: "wardrobeStore") { filters.storeID = stores.first { $0.name == name }?.id }
+            if let code = defaults.string(forKey: "wardrobeMadeIn") { filters.madeInCountryCode = code }
+            if let raw = defaults.string(forKey: "wardrobeAcquisition"), let value = Acquisition(rawValue: raw) {
+                filters.acquisition = value
             }
-            if UserDefaults.standard.bool(forKey: "openBrandFilter") { showBrandFilter = true }
+            // `-openWardrobeFilter YES|brand|madeIn|store` opens the sheet, or one of its lists.
+            switch defaults.string(forKey: "openWardrobeFilter") {
+            case "brand": filterSheet = FilterSheetRequest(facet: .brand)
+            case "madeIn": filterSheet = FilterSheetRequest(facet: .madeIn)
+            case "store": filterSheet = FilterSheetRequest(facet: .store)
+            case _?: filterSheet = FilterSheetRequest()
+            case nil: break
+            }
             // `-wardrobeCategory <name>` picks that category chip.
             if let name = UserDefaults.standard.string(forKey: "wardrobeCategory"),
                let category = categories.first(where: { $0.name == name }) {
@@ -142,18 +165,31 @@ struct WardrobeView: View {
             .map(\.0)
     }
 
-    /// The selected brand; a renamed brand shows its new name.
-    private var selectedBrand: Brand? { brandID.flatMap { id in brands.first { $0.id == id } } }
+    /// The selected brand and store; renamed ones show their new names.
+    private var selectedBrand: Brand? { filters.brandID.flatMap { id in brands.first { $0.id == id } } }
+    private var selectedStore: Store? { filters.storeID.flatMap { id in stores.first { $0.id == id } } }
 
-    /// This tab's items of the selected brand. To sell has no filter row, so
-    /// the brand filter doesn't apply there.
-    private var inBrand: [Item] {
-        guard let brandID, shelf != .toSell else { return onShelf }
-        return onShelf.filter { $0.brand?.id == brandID }
+    /// This tab's items that pass the filter sheet. To sell has no filter
+    /// row, so the filters don't apply there.
+    private var inFilters: [Item] {
+        guard !filters.isEmpty, shelf != .toSell else { return onShelf }
+        return onShelf.filter { filters.matches($0.wardrobeFacts) }
+    }
+
+    /// What the grid would show without the filter sheet: what it counts from.
+    private var unfiltered: [Item] {
+        onShelf.filter { matches($0, filter) && matchesType($0) && matchesSearch($0) }
     }
 
     private var visible: [Item] {
-        inBrand.filter { matches($0, filter) && matchesType($0) && matchesSearch($0) }
+        let shown = inFilters.filter { matches($0, filter) && matchesType($0) && matchesSearch($0) }
+        // Stats are only worked out when the order needs them.
+        let needsStats = sort.emphasis != nil
+        return sort.sorted(shown) { item in
+            let stats = needsStats ? item.stats : nil
+            return WardrobeSortKey(name: item.name, purchaseDate: item.purchaseDate,
+                                   costCents: stats?.totalCostCents ?? 0, wears: stats?.wearCount ?? 0)
+        }
     }
 
     private func matchesType(_ item: Item) -> Bool {
@@ -205,7 +241,7 @@ struct WardrobeView: View {
     /// "All", "Favorites" (owned only), then the categories that have items on
     /// this shelf.
     private var categoryChips: some View {
-        let shown = inBrand
+        let shown = inFilters
         let present = ClothingCategory.sorted(categories).compactMap { category -> (ClothingCategory, Int)? in
             let count = shown.count { $0.category?.id == category.id }
             // The picked category stays, even at 0, so it can be seen and changed.
@@ -213,13 +249,16 @@ struct WardrobeView: View {
         }
         return ScrollView(.horizontal) {
             HStack(spacing: 8) {
-                if !brands.isEmpty {
-                    BrandFilterControl(brandName: selectedBrand?.name, onOpen: { showBrandFilter = true },
-                                       onClear: { withAnimation(.snappy(duration: 0.2)) { brandID = nil } })
-                    Rectangle()
-                        .fill(.stroke)
-                        .frame(width: 1, height: 24)
+                WardrobeSortMenu(sort: $sort.animation(.snappy(duration: 0.25)))
+                Button { filterSheet = FilterSheetRequest() } label: {
+                    WardrobeControlLabel(systemImage: "line.3.horizontal.decrease", title: "Filter",
+                                         badge: filters.activeCount, isOn: !filters.isEmpty)
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(filters.isEmpty ? "Filter" : "Filter, \(filters.activeCount) on")
+                Rectangle()
+                    .fill(.stroke)
+                    .frame(width: 1, height: 24)
                 Chip(title: "All \(shown.count)", isOn: filter == .all, height: 36) { filter = .all }
                 if shelf == .owned {
                     Chip(title: "Favorites \(shown.count(where: \.isFavorite))", isOn: filter == .favorites,
@@ -241,7 +280,7 @@ struct WardrobeView: View {
     @ViewBuilder
     private var typeChips: some View {
         if case .category(let id) = filter, let category = categories.first(where: { $0.id == id }) {
-            let inCategory = inBrand.filter { $0.category?.id == id && matchesSearch($0) }
+            let inCategory = inFilters.filter { $0.category?.id == id && matchesSearch($0) }
             let typed = inCategory.filter { $0.itemType != nil }
             if !typed.isEmpty {
                 ScrollView(.horizontal) {
@@ -270,17 +309,59 @@ struct WardrobeView: View {
         }
     }
 
+    /// The filter sheet's choices as removable tags, then Clear.
+    @ViewBuilder
+    private var filterTokens: some View {
+        if !filters.isEmpty {
+            ScrollView(.horizontal) {
+                HStack(spacing: 6) {
+                    if filters.acquisition != .any {
+                        FilterToken(title: filters.acquisition.title, spokenTitle: filters.acquisition.title) {
+                            withAnimation(.snappy(duration: 0.2)) { filters.acquisition = .any }
+                        }
+                    }
+                    if let brand = selectedBrand {
+                        FilterToken(title: brand.name, spokenTitle: "brand \(brand.name)") {
+                            withAnimation(.snappy(duration: 0.2)) { filters.brandID = nil }
+                        }
+                    }
+                    if let code = filters.madeInCountryCode {
+                        let made = "Made in \(Countries.name(for: code))"
+                        FilterToken(title: made, spokenTitle: made) {
+                            withAnimation(.snappy(duration: 0.2)) { filters.madeInCountryCode = nil }
+                        }
+                    }
+                    if let store = selectedStore {
+                        FilterToken(title: store.name, spokenTitle: "store \(store.name)") {
+                            withAnimation(.snappy(duration: 0.2)) { filters.storeID = nil }
+                        }
+                    }
+                    Button("Clear") { withAnimation(.snappy(duration: 0.2)) { filters = WardrobeFilters() } }
+                        .font(.rowDetail.weight(.semibold))
+                        .foregroundStyle(.dataBlue)
+                        .padding(.horizontal, 6)
+                        .frame(minHeight: 44)
+                        .accessibilityLabel("Clear filters")
+                }
+                .padding(.horizontal, 16)
+            }
+            .scrollIndicators(.hidden)
+            .padding(.horizontal, -16)
+            .padding(.vertical, -6)
+        }
+    }
+
     @ViewBuilder
     private var grid: some View {
-        if visible.isEmpty, let brand = selectedBrand, search.trimmingCharacters(in: .whitespaces).isEmpty {
+        if visible.isEmpty, !filters.isEmpty, search.trimmingCharacters(in: .whitespaces).isEmpty {
             VStack(spacing: 12) {
-                Text("No \(brand.name) items in \(filterTitle).")
+                Text("Nothing in \(filterTitle) matches your filters.")
                     .font(.rowDetail)
                     .foregroundStyle(.textSecondary)
                     .multilineTextAlignment(.center)
                 Button("Clear filters") {
                     withAnimation(.snappy(duration: 0.2)) {
-                        brandID = nil
+                        filters = WardrobeFilters()
                         filter = .all
                     }
                 }
@@ -299,7 +380,7 @@ struct WardrobeView: View {
         } else {
             LazyVGrid(columns: columns, spacing: 12) {
                 ForEach(visible) { item in
-                    NavigationLink(value: item) { WardrobeCard(item: item) }
+                    NavigationLink(value: item) { WardrobeCard(item: item, emphasis: sort.emphasis) }
                         .buttonStyle(.plain)
                         // Outside the link, so tapping the star doesn't open the item.
                         .overlay(alignment: .topTrailing) {
@@ -378,6 +459,8 @@ struct WardrobeView: View {
 /// One item in the Wardrobe grid.
 struct WardrobeCard: View {
     let item: Item
+    /// The figure the grid is sorted by, shown brighter.
+    var emphasis: WardrobeCardEmphasis?
 
     @Environment(AppSettings.self) private var settings
 
@@ -429,7 +512,7 @@ struct WardrobeCard: View {
                     }
                 }
                 .padding(.top, 4)
-                Text(meta(stats))
+                meta(stats)
                     .font(.footnote)
                     .foregroundStyle(.textSecondary)
                     .monospacedDigit()
@@ -443,18 +526,29 @@ struct WardrobeCard: View {
         .accessibilityElement(children: .combine)
     }
 
-    private func meta(_ stats: ItemStats) -> String {
+    private func meta(_ stats: ItemStats) -> Text {
+        let price = Money.format(cents: stats.totalCostCents)
         if let soldDate = item.soldDate {
-            let price = Money.format(cents: item.soldPriceCents ?? 0)
-            return "Sold \(price) · \(soldDate.formatted(.dateTime.month(.abbreviated).year()))"
+            let soldFor = Money.format(cents: item.soldPriceCents ?? 0)
+            let line = "Sold \(soldFor) · \(soldDate.formatted(.dateTime.month(.abbreviated).year()))"
+            return emphasis == .price ? Text("\(bright(price)) · \(line)") : Text(line)
         }
-        let wears = stats.wearCount == 1 ? "1 wear" : "\(stats.wearCount.formatted()) wears"
+        let wearsString = stats.wearCount == 1 ? "1 wear" : "\(stats.wearCount.formatted()) wears"
+        // Sorted by price or wears: that figure leads, in place of the item's
+        // label ("Daily driver"), so the line fits.
+        if emphasis == .price { return Text("\(bright(price)) · \(wearsString)") }
+        if emphasis == .wears { return Text("\(bright(wearsString)) · \(price)") }
+        let wears = Text(wearsString)
         if item.isMultiPiece {
-            return item.piecesInUse == 0 ? "All retired · \(wears)" : "\(item.piecesInUse) in use · \(wears)"
+            return item.piecesInUse == 0 ? Text("All retired · \(wears)") : Text("\(item.piecesInUse) in use · \(wears)")
         }
-        if item.isInactive { return "Inactive · \(wears)" }
-        if item.isDailyDriver { return "Daily driver · \(wears)" }
-        return "\(wears) · \(Money.format(cents: stats.totalCostCents))"
+        if item.isInactive { return Text("Inactive · \(wears)") }
+        if item.isDailyDriver { return Text("Daily driver · \(wears)") }
+        return Text("\(wears) · \(price)")
+    }
+
+    private func bright(_ string: String) -> Text {
+        Text(string).foregroundStyle(.textPrimary).fontWeight(.semibold)
     }
 }
 
