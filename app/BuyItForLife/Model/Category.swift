@@ -22,6 +22,7 @@ final class ClothingCategory {
 
     @Relationship(deleteRule: .cascade, inverse: \ItemType.category) var types: [ItemType]? = []
     @Relationship(deleteRule: .nullify, inverse: \Item.category) var items: [Item]? = []
+    @Relationship(deleteRule: .nullify, inverse: \WishItem.category) var wishes: [WishItem]? = []
 
     init(name: String, sortIndex: Int, iconName: String = ClothingCategory.genericIcon, seedKey: String? = nil,
          isBuiltInBasics: Bool = false) {
@@ -190,6 +191,7 @@ extension ClothingCategory {
             let keeper = ordered[0]
             for duplicate in ordered.dropFirst() {
                 for item in duplicate.items ?? [] { item.category = keeper }
+                for wish in duplicate.wishes ?? [] { wish.category = keeper }
                 for type in duplicate.types ?? [] { type.category = keeper }
                 duplicate.types = []
                 context.delete(duplicate)
@@ -219,6 +221,7 @@ extension ClothingCategory {
             item.itemType = nil
             item.category = basics
         }
+        for wish in category.wishes ?? [] { wish.category = basics }
         context.delete(category)
         try? context.save()
     }

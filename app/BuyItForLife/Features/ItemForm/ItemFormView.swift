@@ -43,9 +43,16 @@ struct ItemFormView: View {
 
     @State private var initialDraft: ItemDraft
 
-    /// - Parameter addOnTo: for a new item, starts it as an add-on of this item.
-    init(mode: Mode, addOnTo: Item? = nil, scrollToCare: Bool = false, onSave: @escaping (Item) -> Void = { _ in }) {
+    /// A wish being marked as bought: the form starts filled in from it.
+    var fromWish: WishItem?
+
+    /// - Parameters:
+    ///   - addOnTo: for a new item, starts it as an add-on of this item.
+    ///   - fromWish: for a new item, fills it in from this wish.
+    init(mode: Mode, addOnTo: Item? = nil, fromWish: WishItem? = nil, scrollToCare: Bool = false,
+         onSave: @escaping (Item) -> Void = { _ in }) {
         self.mode = mode
+        self.fromWish = fromWish
         self.scrollToCare = scrollToCare
         self.onSave = onSave
         var draft: ItemDraft = switch mode {
@@ -56,6 +63,18 @@ struct ItemFormView: View {
             draft.addOnToID = addOnTo.id
             // Same kind of thing as its main item, until changed.
             draft.categoryID = addOnTo.category?.id
+        }
+        if case .new = mode, let wish = fromWish {
+            draft.name = wish.name
+            draft.categoryID = wish.category?.id
+            draft.brandID = wish.brand?.id
+            draft.storeID = wish.store?.id
+            draft.sizeText = wish.size ?? ""
+            draft.priceText = wish.priceFacts.current.map { Money.inputText(cents: $0) } ?? ""
+            if let photo = wish.sortedPhotos.first, let original = photo.photoOriginal {
+                draft.photo = DraftPhoto(original: original, cutout: photo.photoCutout, usesCutout: photo.usesCutout,
+                                         thumbnail: photo.thumbnail, tint: photo.tintHex)
+            }
         }
         _draft = State(initialValue: draft)
         _initialDraft = State(initialValue: draft)
@@ -70,6 +89,7 @@ struct ItemFormView: View {
             ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    if let fromWish { WishOriginBanner(wish: fromWish) }
                     if draft.tracksPatina {
                         patinaPhotoTile
                     } else {
@@ -717,6 +737,10 @@ struct ItemFormView: View {
         item.brand = selectedBrand
         item.store = draft.isGift ? nil : selectedStore
         item.addOnTo = selectedMain
+        if isNew, let wish = fromWish {
+            item.wishedSince = wish.createdAt
+            item.wishFirstPriceCents = wish.priceFacts.first
+        }
         startPatinaJournal(for: item)
         item.setCategory(selectedCategory)
         item.itemType = draft.typeID.flatMap { id in selectedCategory?.types?.first { $0.id == id } }

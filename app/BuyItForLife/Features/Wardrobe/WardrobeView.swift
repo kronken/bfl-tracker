@@ -2,7 +2,7 @@ import SwiftData
 import SwiftUI
 
 struct WardrobeView: View {
-    private enum Shelf: Hashable { case owned, toSell, sold }
+    private enum Shelf: Hashable { case owned, toSell, sold, wishlist }
 
     /// The chip row: everything, favorites, or one category.
     private enum Filter: Hashable {
@@ -22,6 +22,7 @@ struct WardrobeView: View {
     @Query private var categories: [ClothingCategory]
     @Query private var stores: [Store]
     @Query private var occasions: [Occasion]
+    @Query(sort: \WishItem.createdAt, order: .reverse) private var wishes: [WishItem]
 
     /// Remembered on this device.
     @AppStorage("wardrobeSort") private var sort: WardrobeSort = .newest
@@ -34,8 +35,9 @@ struct WardrobeView: View {
     @State private var filterSheet: FilterSheetRequest?
     @State private var search = ""
     @State private var showNewItem = false
+    @State private var showNewWish = false
     @State private var editing: Item?
-    @State private var path: [Item] = []
+    @State private var path = NavigationPath()
 
     private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
 
@@ -43,10 +45,10 @@ struct WardrobeView: View {
         NavigationStack(path: $path) {
             TabScreen {
                 ScreenHeader(subtitle: items.isEmpty ? nil : summary, title: "Wardrobe") {
-                    GlassIconButton(systemImage: "plus", accessibilityLabel: "Add item") { showNewItem = true }
+                    addMenu
                 }
 
-                if items.isEmpty {
+                if items.isEmpty && wishes.isEmpty {
                     emptyWardrobe
                 } else {
                     SearchField(prompt: "Brand, model or category", text: $search)
@@ -55,11 +57,15 @@ struct WardrobeView: View {
                             (Shelf.owned, "Owned · \(owned.count)"),
                             (Shelf.toSell, "To sell · \(toSell.count)"),
                             (Shelf.sold, "Sold · \(sold.count)"),
+                            (Shelf.wishlist, "Wishlist · \(wishes.count)"),
                         ],
                         selection: $shelf
                     )
                     if shelf == .toSell {
                         sellList
+                    } else if shelf == .wishlist {
+                        wishChips
+                        wishGrid
                     } else {
                         categoryChips
                         typeChips
@@ -72,13 +78,20 @@ struct WardrobeView: View {
             .navigationDestination(for: Item.self) { item in
                 ItemDetailView(item: item)
             }
+            .navigationDestination(for: WishItem.self) { wish in
+                WishDetailView(wish: wish) { item in
+                    // Bought: show it where it now lives.
+                    shelf = .owned
+                    path = NavigationPath([item])
+                }
+            }
         }
         .onChange(of: filter) { typeFilter = .all }
         .onChange(of: shelf) {
             filter = .all
             typeFilter = .all
             // Keep a brand, country or store only if it has items in the new tab.
-            guard shelf != .toSell else { return }
+            guard shelf != .toSell && shelf != .wishlist else { return }
             let facts = onShelf.map { $0.wardrobeFacts(builtInID: builtInOccasionID) }
             if let id = filters.brandID, !facts.contains(where: { $0.brandID == id }) { filters.brandID = nil }
             if let code = filters.madeInCountryCode, !facts.contains(where: { $0.madeInCountryCode == code }) {
@@ -114,8 +127,16 @@ struct WardrobeView: View {
             switch UserDefaults.standard.string(forKey: "wardrobeShelf") {
             case "toSell": shelf = .toSell
             case "sold": shelf = .sold
+            case "wishlist": shelf = .wishlist
             default: break
             }
+            // `-openWish <name prefix>` opens a wish; `-openWishForm new` the New wish form.
+            if let name = UserDefaults.standard.string(forKey: "openWish"),
+               let wish = wishes.first(where: { $0.name.hasPrefix(name) }) {
+                shelf = .wishlist
+                path = NavigationPath([wish])
+            }
+            if UserDefaults.standard.string(forKey: "openWishForm") == "new" { showNewWish = true }
             // Filters: `-wardrobeBrand <name>`, `-wardrobeStore <name>`, `-wardrobeMadeIn <code>`,
             // `-wardrobeAcquisition new|secondHand|gift`. Sort: `-wardrobeSort mostWorn` (AppStorage).
             let defaults = UserDefaults.standard
@@ -148,12 +169,15 @@ struct WardrobeView: View {
                 let match = wanted == "YES"
                     ? items.max(by: { $0.stats.wearCount < $1.stats.wearCount })
                     : items.first(where: { $0.name.hasPrefix(wanted) })
-                if let match { path = [match] }
+                if let match { path = NavigationPath([match]) }
             }
         }
         #endif
         .sheet(isPresented: $showNewItem) {
-            ItemFormView(mode: .new) { item in path = [item] }
+            ItemFormView(mode: .new) { item in path = NavigationPath([item]) }
+        }
+        .sheet(isPresented: $showNewWish) {
+            WishFormView(mode: .new)
         }
         .sheet(item: $editing) { item in
             ItemFormView(mode: .edit(item))
@@ -246,6 +270,98 @@ struct WardrobeView: View {
                 : "Unworn for \(settings.sellSuggestionMonths) months or more"
         case .sold:
             "\(Money.format(cents: sold.reduce(0) { $0 + ($1.soldPriceCents ?? 0) })) back from sales"
+        case .wishlist:
+            WishlistCopy.summary(count: wishes.count, totalCents: wishes.compactMap(\.priceFacts.current).reduce(0, +),
+                                 hidesTotals: settings.hidesTotals)
+        }
+    }
+
+    // MARK: Wishlist
+
+    /// "+": add an item you own, or a wish.
+    private var addMenu: some View {
+        Menu {
+            Button { showNewItem = true } label: {
+                Label("Add item", systemImage: "hanger")
+            }
+            Button { showNewWish = true } label: {
+                Label("Add to wishlist", systemImage: "star")
+            }
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(.textPrimary)
+                .frame(width: 44, height: 44)
+                .glassEffect(.regular.interactive(), in: .circle)
+        }
+        .accessibilityLabel("Add")
+    }
+
+    @State private var wishCategoryID: UUID?
+
+    private var shownWishes: [WishItem] {
+        let query = search.trimmingCharacters(in: .whitespaces)
+        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+        return wishes.filter { wish in
+            (wishCategoryID == nil || wish.category?.id == wishCategoryID)
+                && (query.isEmpty || wish.name.range(of: query, options: options) != nil
+                    || wish.brand?.name.range(of: query, options: options) != nil
+                    || wish.category?.name.range(of: query, options: options) != nil)
+        }
+    }
+
+    /// "All", then the categories that have wishes.
+    @ViewBuilder
+    private var wishChips: some View {
+        let present = ClothingCategory.sorted(categories).compactMap { category -> (ClothingCategory, Int)? in
+            let count = wishes.count { $0.category?.id == category.id }
+            return count > 0 || wishCategoryID == category.id ? (category, count) : nil
+        }
+        if !present.isEmpty {
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    Chip(title: "All \(wishes.count)", isOn: wishCategoryID == nil, height: 36) { wishCategoryID = nil }
+                    ForEach(present, id: \.0.id) { category, count in
+                        Chip(title: "\(category.name) \(count)", isOn: wishCategoryID == category.id, height: 36) {
+                            wishCategoryID = category.id
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+            .scrollIndicators(.hidden)
+            .padding(.horizontal, -16)
+        }
+    }
+
+    @ViewBuilder
+    private var wishGrid: some View {
+        if wishes.isEmpty {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Things you’re thinking about buying")
+                    .font(.rowTitle)
+                    .foregroundStyle(.textPrimary)
+                Text("Add photos, the size you tried and prices as they change. When you buy it, it moves to your wardrobe.")
+                    .font(.rowDetail)
+                    .foregroundStyle(.textSecondary)
+                Button("Add a wish") { showNewWish = true }
+                    .buttonStyle(.secondary)
+            }
+            .card()
+        } else if shownWishes.isEmpty {
+            Text("No wishes match “\(search)”.")
+                .font(.rowDetail)
+                .foregroundStyle(.textSecondary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 32)
+        } else {
+            LazyVGrid(columns: columns, spacing: 12) {
+                ForEach(shownWishes) { wish in
+                    NavigationLink(value: wish) { WishCard(wish: wish) }
+                        .buttonStyle(.plain)
+                }
+            }
+            .padding(.top, 4)
         }
     }
 
@@ -578,6 +694,17 @@ struct WardrobeCard: View {
 
     private func bright(_ string: String) -> Text {
         Text(string).foregroundStyle(.textPrimary).fontWeight(.semibold)
+    }
+}
+
+/// The Wishlist heading.
+nonisolated enum WishlistCopy {
+    /// "4 wishes · €937 if you bought them all".
+    static func summary(count: Int, totalCents: Int, hidesTotals: Bool) -> String {
+        let wishes = count == 1 ? "1 wish" : "\(count) wishes"
+        guard !hidesTotals, totalCents > 0 else { return count == 0 ? "Nothing on your wishlist" : wishes }
+        return count == 1 ? "\(wishes) · \(Money.format(cents: totalCents))"
+                          : "\(wishes) · \(Money.format(cents: totalCents)) if you bought them all"
     }
 }
 

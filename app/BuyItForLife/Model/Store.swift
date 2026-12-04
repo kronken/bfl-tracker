@@ -11,6 +11,7 @@ final class Store {
     var createdAt: Date = Date.now
 
     @Relationship(deleteRule: .nullify, inverse: \Item.store) var items: [Item]? = []
+    @Relationship(deleteRule: .nullify, inverse: \WishItem.store) var wishes: [WishItem]? = []
 
     init(name: String) {
         self.name = name

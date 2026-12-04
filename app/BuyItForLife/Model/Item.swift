@@ -89,6 +89,12 @@ final class Item {
     /// nil = no change.
     var addOnMinTempC: Int?
 
+    // From the wishlist
+    /// When it was put on the wishlist, if it was bought from there.
+    var wishedSince: Date?
+    /// The first price seen while it was on the wishlist.
+    var wishFirstPriceCents: Int?
+
     // Patina journal
     /// While on, the newest journal photo is the item's photo. Off for every
     /// existing item; turning it off keeps the journal.

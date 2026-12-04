@@ -13,6 +13,7 @@ final class Brand {
     var createdAt: Date = Date.now
 
     @Relationship(deleteRule: .nullify, inverse: \Item.brand) var items: [Item]? = []
+    @Relationship(deleteRule: .nullify, inverse: \WishItem.brand) var wishes: [WishItem]? = []
 
     init(name: String, countryCode: String? = nil) {
         self.name = name

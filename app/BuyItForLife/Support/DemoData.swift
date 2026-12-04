@@ -34,6 +34,7 @@ enum DemoData {
         if UserDefaults.standard.bool(forKey: "demoWearMix") { mixWears(in: container.mainContext) }
         if UserDefaults.standard.bool(forKey: "demoPatina") { insertPatina(into: container.mainContext) }
         if UserDefaults.standard.bool(forKey: "demoAddOns") { insertAddOns(into: container.mainContext) }
+        if UserDefaults.standard.bool(forKey: "demoWishlist") { insertWishes(into: container.mainContext) }
         if isLarge { insertLargeWardrobe(into: container.mainContext) }
         try? container.mainContext.save()
         return container
@@ -266,6 +267,36 @@ enum DemoData {
         liners.tintHex = "#26241F"
         context.insert(liners)
         liners.addOnTo = mittens
+    }
+
+    /// `-demoWishlist YES`: four wishes with price histories, two still waiting.
+    private static func insertWishes(into context: ModelContext) {
+        _ = ClothingCategory.ensureSetup(in: context)
+        let categories = (try? context.fetch(FetchDescriptor<ClothingCategory>())) ?? []
+        func category(_ name: String) -> ClothingCategory? { categories.first { $0.name == name } }
+        let now = Date.now
+        func daysAgo(_ days: Int) -> Date { Calendar.current.date(byAdding: .day, value: -days, to: now)! }
+        let wishes: [(String, String, Int, Int?, String?, String?, [(Int, Int, String?)])] = [
+            ("Chelsea boots", "Footwear", 23, 30, "43", "A bit tight at the toe",
+             [(23, 420, "Brand site"), (10, 389, "Brand site"), (2, 349, "Kontio Shoes")]),
+            ("Waxed cotton jacket", "Outerwear", 41, nil, "L", nil, [(41, 289, nil)]),
+            ("Selvedge chinos", "Bottoms", 9, 30, "32", nil, [(9, 139, nil), (1, 159, nil)]),
+            ("Merino cardigan", "Knitwear", 3, 30, nil, nil, [(3, 140, nil)]),
+        ]
+        for (name, categoryName, age, wait, size, fit, prices) in wishes {
+            let wish = WishItem(name: name)
+            wish.createdAt = daysAgo(age)
+            wish.waitDays = wait
+            wish.size = size
+            wish.fitNote = fit
+            context.insert(wish)
+            wish.category = category(categoryName)
+            for (ago, euros, place) in prices {
+                let price = WishPrice(date: daysAgo(ago), priceCents: euros * 100, place: place)
+                context.insert(price)
+                price.wish = wish
+            }
+        }
     }
 
     /// `-demoStores YES`: made-up stores; most items get one, gifts never.

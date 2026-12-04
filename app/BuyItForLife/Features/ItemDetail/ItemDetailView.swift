@@ -109,6 +109,7 @@ struct ItemDetailView: View {
             VStack(alignment: .leading, spacing: 16) {
                 hero
                 titleBlock
+                if let since = item.wishedSince { wishOriginCard(since: since) }
                 if item.tracksPatina { patinaCard }
                 detailsCard
                 costCard(stats)
@@ -536,6 +537,23 @@ struct ItemDetailView: View {
             }
             .card()
         }
+    }
+
+    /// "From your wishlist · Considered for 41 days · €420 → €349 · saved €71".
+    private func wishOriginCard(since: Date) -> some View {
+        let days = WishMath.daysWanted(since: since, now: item.purchaseDate)
+        let price = WishOrigin.priceLine(first: item.wishFirstPriceCents, last: item.purchasePriceCents)
+        return VStack(alignment: .leading, spacing: 4) {
+            Text("FROM YOUR WISHLIST").font(.label).tracking(0.3).foregroundStyle(.textSecondary)
+            Text(days == 1 ? "Considered for 1 day before buying" : "Considered for \(days) days before buying")
+                .font(.rowDetail)
+                .foregroundStyle(.textPrimary)
+            if let price {
+                Text(price).font(.rowDetail).monospacedDigit().foregroundStyle(.textSecondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card()
     }
 
     private var notesCard: some View {
