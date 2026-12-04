@@ -74,6 +74,8 @@ nonisolated struct InsightItem: Sendable {
     var isGift = false
     var isSecondHand = false
     var isInactive = false
+    /// Only worn with another item (a lining): left out of "clothes" rules.
+    var isAddOn = false
     var isSold: Bool { stats.soldDate != nil }
     var createdAt: Date
     var stats: ItemStats

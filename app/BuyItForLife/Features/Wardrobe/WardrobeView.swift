@@ -472,6 +472,8 @@ struct WardrobeCard: View {
                 .overlay(alignment: .topLeading) {
                     if item.isSold {
                         PhotoTag(text: "SOLD").padding(8)
+                    } else if item.isAddOn {
+                        PhotoTag(text: "ADD-ON").padding(8)
                     } else if item.isGift {
                         PhotoTag(text: "GIFT").padding(8)
                     } else if item.boughtSecondHand {
@@ -481,20 +483,29 @@ struct WardrobeCard: View {
                 .overlay(alignment: .bottomLeading) {
                     if item.isMultiPiece && !item.isSold { PieceCountBadge(count: item.piecesInUse).padding(8) }
                 }
+                .overlay(alignment: .bottomTrailing) {
+                    let count = item.isSold ? 0 : item.ownedAddOns.count
+                    if count > 0 {
+                        Label(count == 1 ? "1 add-on" : "\(count) add-ons", systemImage: "plus")
+                            .labelStyle(AddOnBadgeLabelStyle())
+                            .padding(8)
+                    }
+                }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.listName)
                     .font(.rowDetail.weight(.semibold))
                     .foregroundStyle(.textPrimary)
                     .lineLimit(2, reservesSpace: true)
-                if let tagline = item.tagline {
+                // An add-on says what it belongs to instead of brand and size.
+                if let tagline = item.addOnTo.map({ "For \($0.listName)" }) ?? item.tagline {
                     Text(tagline)
                         .font(.footnote.weight(.medium))
                         .foregroundStyle(.textPrimary.opacity(0.8))
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .padding(.top, 2)
-                        .accessibilityLabel(item.spokenTagline ?? tagline)
+                        .accessibilityLabel(item.isAddOn ? tagline : (item.spokenTagline ?? tagline))
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(stats.costPerWearCents.map { Money.format(fractionalCents: $0) } ?? "–")
@@ -559,6 +570,22 @@ nonisolated enum WardrobeCopy {
         let itemText = items == 1 ? "1 item" : "\(items.formatted()) items"
         let wearText = wears == 1 ? "worn once" : "worn \(wears.formatted()) times"
         return "\(itemText), \(wearText)"
+    }
+}
+
+/// "+ 1 add-on" over a main item's photo, styled like `PhotoTag`.
+struct AddOnBadgeLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 3) {
+            configuration.icon.font(.system(size: 9, weight: .bold))
+            configuration.title
+        }
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(.textPrimary)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 2)
+        .background(.black.opacity(0.55), in: .capsule)
+        .overlay { Capsule().strokeBorder(.stroke, lineWidth: 1) }
     }
 }
 

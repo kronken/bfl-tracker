@@ -115,7 +115,7 @@ nonisolated struct TakenOverRule: InsightRule {
     func evaluate(_ c: InsightContext) -> InsightCandidate? {
         let sellAfterDays = c.sellSuggestionMonths * 30
         for (_, items) in c.ownedByType.sorted(by: { $0.key.uuidString < $1.key.uuidString }) where items.count >= 2 {
-            let clothes = items.filter { !$0.isDailyDriver && !$0.isInactive }
+            let clothes = items.filter { !$0.isDailyDriver && !$0.isInactive && !$0.isAddOn }
             guard let busy = clothes.max(by: { c.wears(of: $0, inLast: 60) < c.wears(of: $1, inLast: 60) }),
                   c.wears(of: busy, inLast: 60) >= 10 else { continue }
             let resting = clothes.compactMap { item -> (InsightItem, Date, Int)? in

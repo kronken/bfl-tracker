@@ -45,9 +45,10 @@ final class WeatherStore {
             return
         }
         #if DEBUG
-        // `-debugWeather 3,drizzle` fakes today's weather, for screenshots.
+        // `-debugWeather 3,drizzle` fakes today's weather, for screenshots
+        // (`m20,snow` for −20°).
         if let fake = UserDefaults.standard.string(forKey: "debugWeather")?.split(separator: ","), fake.count == 2,
-           let temperature = Double(fake[0]) {
+           let temperature = Double(fake[0].replacingOccurrences(of: "m", with: "-")) {
             let name = Cities.city(id: locationSetting)?.name
             today = .loaded(WeatherSnapshot(temperatureC: temperature, feelsLikeC: temperature - 4,
                                             conditionRaw: String(fake[1]), symbolName: "cloud.drizzle", placeName: name))

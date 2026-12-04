@@ -59,7 +59,7 @@ struct TodayView: View {
             for _ in 0..<6 {
                 guard let item = makeOutfit().clothes.first else { break }
                 let start = ContinuousClock.now
-                toggle(item)
+                toggle(item, makeOutfit())
                 await withCheckedContinuation { continuation in
                     DispatchQueue.main.async { continuation.resume() } // runs after the frame is committed
                 }
@@ -311,6 +311,11 @@ struct TodayView: View {
         var stats: [UUID: ItemStats]
         /// Everything worn that day, whatever its occasion.
         var selection: Set<UUID>
+        /// Add-ons offered on the day, by their main item's ID. Add-ons get no
+        /// row of their own: they're chips under their main item.
+        var addOns: [UUID: [Item]]
+        /// Every add-on's main item, add-on ID → main ID.
+        var mainOf: [UUID: UUID]
 
         var dailyDrivers: [Item] { shown.filter(\.isDailyDriver) }
         var clothes: [Item] { shown.filter { !$0.isDailyDriver } }
@@ -320,28 +325,64 @@ struct TodayView: View {
     }
 
     private func makeOutfit(occasion: DayOccasion? = nil) -> DayOutfit {
-        let candidates = items.filter { $0.isOfferedOnToday(on: selectedDay) }
+        let candidates = items.filter { !$0.isAddOn && $0.isOfferedOnToday(on: selectedDay) }
+        let candidateIDs = Set(candidates.map(\.id))
+        var mainOf: [UUID: UUID] = [:]
+        var addOns: [UUID: [Item]] = [:]
+        for item in items {
+            guard let main = item.addOnTo else { continue }
+            mainOf[item.id] = main.id
+            if candidateIDs.contains(main.id), item.isOfferedOnToday(on: selectedDay) {
+                addOns[main.id, default: []].append(item)
+            }
+        }
+        for (main, list) in addOns {
+            addOns[main] = list.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        }
         let stats = Dictionary(candidates.map { ($0.id, $0.stats) }, uniquingKeysWith: { first, _ in first })
         let offered = candidates.sorted {
             OutfitRules.isOrderedBefore(favoriteA: $0.isFavorite, wearsA: stats[$0.id]?.wearCount ?? 0,
                                         favoriteB: $1.isFavorite, wearsB: stats[$1.id]?.wearCount ?? 0)
         }
         let logs = dayLogs
-        let selection = OutfitRules.effectiveSelection(
+        let selection = AddOnRules.withoutOrphans(OutfitRules.effectiveSelection(
             saved: Set(logs.flatMap { ($0.items ?? []).map(\.id) }),
             isSaved: logs.contains(where: \.isSaved),
             dailyDrivers: Set(offered.filter(\.isDailyDriver).map(\.id))
-        )
+        ), mainOf: mainOf)
         let day = occasion ?? makeDayOccasion()
         let shown = day.showing.map { showing in
             offered.filter { $0.occasionIDs(builtInID: day.builtInID).contains(showing.id) }
         } ?? offered
-        return DayOutfit(offered: offered, shown: shown, stats: stats, selection: selection)
+        return DayOutfit(offered: offered, shown: shown, stats: stats, selection: selection,
+                         addOns: addOns, mainOf: mainOf)
     }
 
-    private func suits(_ item: Item) -> Bool {
+    /// Whether the item suits the day's weather, counting what its add-ons add.
+    private func suits(_ item: Item, _ outfit: DayOutfit) -> Bool {
         guard let dayWeather else { return true }
-        return item.suits(temperatureC: dayWeather.temperatureC, conditions: dayWeather.conditions)
+        return item.suits(temperatureC: dayWeather.temperatureC, conditions: dayWeather.conditions,
+                          lowestTempC: item.lowestTempC(with: outfit.addOns[item.id] ?? []))
+    }
+
+    /// One row, with its add-ons as chips underneath.
+    @ViewBuilder
+    private func outfitRow(_ item: Item, outfit: DayOutfit, detail: String, dimmed: Bool) -> some View {
+        let worn = outfit.isWorn(item)
+        OutfitRow(item: item, detail: detail, isWorn: worn, dimmed: dimmed) { toggle(item, outfit) }
+        if let addOns = outfit.addOns[item.id], !addOns.isEmpty {
+            AddOnChipRow(addOns: addOns, mainIsWorn: worn, isWorn: { outfit.isWorn($0) },
+                         hint: addOnHint(item, addOns), toggle: { toggle($0, outfit) })
+        }
+    }
+
+    /// "Needed below 5°" when it's colder than the main item manages alone but
+    /// an add-on makes up for it.
+    private func addOnHint(_ main: Item, _ addOns: [Item]) -> String? {
+        guard let dayWeather, dayWeather.temperatureC < Double(main.minTempC),
+              dayWeather.temperatureC >= Double(main.lowestTempC(with: addOns))
+        else { return nil }
+        return "Needed below \(Temperature.format(celsius: main.minTempC))"
     }
 
     @ViewBuilder
@@ -349,8 +390,8 @@ struct TodayView: View {
         if !outfit.dailyDrivers.isEmpty { dailyDriversCard(outfit) }
 
         let clothes = outfit.clothes
-        let suited = clothes.filter(suits)
-        let unsuited = clothes.filter { !suits($0) }
+        let suited = clothes.filter { suits($0, outfit) }
+        let unsuited = clothes.filter { !suits($0, outfit) }
         if !clothes.isEmpty {
             SectionLabel(
                 "\(dayWeather == nil ? "Your wardrobe" : isToday ? "Suits today" : "Suits that day") · favorites first",
@@ -359,7 +400,7 @@ struct TodayView: View {
             .padding(.top, 8)
         }
         ForEach(groups(suited)) { group in
-            groupSection(group, outfit: outfit)
+            groupSection(group, outfit: outfit).id(group.title)
         }
         if !unsuited.isEmpty, let dayWeather {
             VStack(alignment: .leading, spacing: 8) {
@@ -367,12 +408,13 @@ struct TodayView: View {
                 VStack(spacing: 0) {
                     ForEach(Array(unsuited.enumerated()), id: \.element.id) { index, item in
                         if index > 0 { RowDivider() }
-                        OutfitRow(
-                            item: item,
-                            detail: item.unsuitedReason(temperatureC: dayWeather.temperatureC,
-                                                        conditions: dayWeather.conditions),
-                            isWorn: outfit.isWorn(item), dimmed: true
-                        ) { toggle(item) }
+                        outfitRow(
+                            item, outfit: outfit,
+                            detail: item.unsuitedReason(
+                                temperatureC: dayWeather.temperatureC, conditions: dayWeather.conditions,
+                                lowestTempC: item.lowestTempC(with: outfit.addOns[item.id] ?? [])),
+                            dimmed: true
+                        )
                     }
                 }
                 .card(padding: nil)
@@ -394,7 +436,12 @@ struct TodayView: View {
             .foregroundStyle(.textSecondary)
             FlowLayout(spacing: 8) {
                 ForEach(outfit.dailyDrivers) { item in
-                    DailyDriverChip(item: item, isOn: outfit.isWorn(item)) { toggle(item) }
+                    DailyDriverChip(item: item, isOn: outfit.isWorn(item)) { toggle(item, outfit) }
+                    ForEach(outfit.addOns[item.id] ?? []) { addOn in
+                        AddOnChip(item: addOn, isOn: outfit.isWorn(addOn), isEnabled: outfit.isWorn(item)) {
+                            toggle(addOn, outfit)
+                        }
+                    }
                 }
             }
         }
@@ -442,10 +489,9 @@ struct TodayView: View {
             VStack(spacing: 0) {
                 ForEach(Array(group.items.enumerated()), id: \.element.id) { index, item in
                     if index > 0 { RowDivider() }
-                    OutfitRow(item: item, detail: statsLine(outfit.stats[item.id] ?? item.stats, short: item.tagline != nil),
-                              isWorn: outfit.isWorn(item), dimmed: false) {
-                        toggle(item)
-                    }
+                    outfitRow(item, outfit: outfit,
+                              detail: statsLine(outfit.stats[item.id] ?? item.stats, short: item.tagline != nil),
+                              dimmed: false)
                 }
             }
             .card(padding: nil)
@@ -462,8 +508,9 @@ struct TodayView: View {
 
     // MARK: Saving
 
-    private func toggle(_ item: Item) {
-        save(OutfitRules.toggle(item.id, in: makeOutfit().selection))
+    /// Uses the outfit already worked out for this redraw (see `DayOutfit`).
+    private func toggle(_ item: Item, _ outfit: DayOutfit) {
+        save(AddOnRules.toggle(item.id, in: outfit.selection, mainOf: outfit.mainOf))
     }
 
     /// Stores the day's outfit; from now on the day counts as saved.

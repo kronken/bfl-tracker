@@ -79,6 +79,16 @@ final class Item {
     var enabledCareActions: [CareAction]? = []
     @Relationship(deleteRule: .cascade, inverse: \CareLogEntry.item) var careLog: [CareLogEntry]? = []
 
+    // Add-ons
+    /// The main item this one is only worn with (a lining in a coat, liners in
+    /// mittens). nil for normal items. An add-on has no add-ons of its own,
+    /// is never logged without its main item, and follows its weather.
+    var addOnTo: Item?
+    @Relationship(deleteRule: .nullify, inverse: \Item.addOnTo) var addOns: [Item]? = []
+    /// For an add-on: how cold the main item can be worn with it attached.
+    /// nil = no change.
+    var addOnMinTempC: Int?
+
     // Patina journal
     /// While on, the newest journal photo is the item's photo. Off for every
     /// existing item; turning it off keeps the journal.
@@ -182,14 +192,16 @@ extension Item {
 
     /// Whether the item suits the given weather: the temperature is within its
     /// range and it's marked for at least one of the conditions.
-    func suits(temperatureC: Double, conditions weather: WeatherConditions) -> Bool {
-        let inRange = temperatureC >= Double(minTempC) && temperatureC <= Double(maxTempC)
+    /// `lowestTempC` replaces the item's own lowest, e.g. with a lining attached.
+    func suits(temperatureC: Double, conditions weather: WeatherConditions, lowestTempC: Int? = nil) -> Bool {
+        let inRange = temperatureC >= Double(lowestTempC ?? minTempC) && temperatureC <= Double(maxTempC)
         return inRange && !conditions.isDisjoint(with: weather)
     }
 
     /// Why the item isn't suggested for this weather, e.g. "Best above 18°C".
-    func unsuitedReason(temperatureC: Double, conditions weather: WeatherConditions) -> String {
-        if temperatureC < Double(minTempC) { return "Best above \(Temperature.format(celsius: minTempC))" }
+    func unsuitedReason(temperatureC: Double, conditions weather: WeatherConditions, lowestTempC: Int? = nil) -> String {
+        let lowest = lowestTempC ?? minTempC
+        if temperatureC < Double(lowest) { return "Best above \(Temperature.format(celsius: lowest))" }
         if temperatureC > Double(maxTempC) { return "Best below \(Temperature.format(celsius: maxTempC))" }
         let names = WeatherConditions.options.filter { weather.contains($0.condition) }.map { $0.title.lowercased() }
         return names.isEmpty ? "Not for this weather" : "Not for \(names.joined(separator: " or "))"
@@ -234,8 +246,62 @@ extension Item {
         return max(0, months)
     }
 
-    /// Owned, not a daily driver, and unworn for at least `months` months.
+    /// Owned, not a daily driver or an add-on, and unworn for at least
+    /// `months` months. (An add-on is judged with its main item: a lining
+    /// unused all summer isn't for sale.)
     func isSellSuggestion(months: Int, now: Date = .now, calendar: Calendar = .current) -> Bool {
-        !isSold && !isDailyDriver && monthsUnworn(now: now, calendar: calendar) >= months
+        !isSold && !isDailyDriver && !isAddOn && monthsUnworn(now: now, calendar: calendar) >= months
+    }
+
+    // MARK: Add-ons
+
+    var isAddOn: Bool { addOnTo != nil }
+
+    /// Add-ons still owned, by name.
+    var ownedAddOns: [Item] {
+        (addOns ?? []).filter { !$0.isSold }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// Whether this item can be made an add-on of `main`: a different, owned
+    /// item that is neither an add-on already nor has add-ons of its own.
+    func canBecomeAddOn(of main: Item) -> Bool {
+        id != main.id && !isSold && !main.isSold && !main.isAddOn && (addOnTo == nil || addOnTo?.id == main.id)
+            && (addOns ?? []).isEmpty
+    }
+
+    /// Whether this item can have add-ons: owned and not an add-on itself.
+    var canHaveAddOns: Bool { !isSold && !isAddOn }
+
+    /// The lowest temperature the item can be worn at with any of `addOns`.
+    func lowestTempC(with addOns: [Item]) -> Int {
+        AddOnRules.lowestTempC(main: minTempC, addOnMins: addOns.map(\.addOnMinTempC))
+    }
+}
+
+/// Add-on rules on IDs and numbers, so they can be tested without SwiftData.
+nonisolated enum AddOnRules {
+    /// The main item's lowest temperature, lowered by any add-on that makes it warmer.
+    static func lowestTempC(main: Int, addOnMins: [Int?]) -> Int {
+        min(main, addOnMins.compactMap { $0 }.min() ?? main)
+    }
+
+    /// Tapping on Today. An add-on is never worn alone: ticking one ticks its
+    /// main item too, and unticking a main item unticks its add-ons.
+    /// - Parameter mainOf: add-on ID → its main item's ID.
+    static func toggle(_ id: UUID, in selection: Set<UUID>, mainOf: [UUID: UUID]) -> Set<UUID> {
+        var result = selection
+        if result.contains(id) {
+            result.remove(id)
+            for (addOn, main) in mainOf where main == id { result.remove(addOn) }
+        } else {
+            result.insert(id)
+            if let main = mainOf[id] { result.insert(main) }
+        }
+        return result
+    }
+
+    /// Leaves out add-ons whose main item isn't in the selection.
+    static func withoutOrphans(_ selection: Set<UUID>, mainOf: [UUID: UUID]) -> Set<UUID> {
+        selection.filter { id in mainOf[id].map { selection.contains($0) } ?? true }
     }
 }

@@ -317,3 +317,67 @@ struct OccasionSwitcher: View {
         .scrollClipDisabled()
     }
 }
+
+/// An add-on under its main item on Today: "✓ Quilted lining" or
+/// "+ Merino liners". Dimmed and off until the main item is ticked.
+struct AddOnChip: View {
+    let item: Item
+    var isOn: Bool
+    var isEnabled: Bool
+    var toggle: () -> Void
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: 5) {
+                Image(systemName: isOn ? "checkmark" : "plus")
+                    .font(.system(size: 11, weight: .bold))
+                Text(item.listName)
+                    .lineLimit(1)
+            }
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(isOn ? .textPrimary : .textSecondary)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 34)
+            .background(isOn ? AnyShapeStyle(.fillSelected) : AnyShapeStyle(.clear), in: .capsule)
+            .overlay { Capsule().strokeBorder(.stroke, lineWidth: 1) }
+            .frame(minHeight: 44)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(!isEnabled)
+        .opacity(isEnabled ? 1 : 0.45)
+        .accessibilityLabel("\(item.listName), add-on")
+        .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
+        .accessibilityHint(isEnabled ? (isOn ? "Attached. Tap to remove." : "Tap to mark as attached.")
+                                     : "Mark the main item as worn first.")
+    }
+}
+
+/// The add-ons of one Today row, lined up under the row's text.
+struct AddOnChipRow: View {
+    let addOns: [Item]
+    var mainIsWorn: Bool
+    var isWorn: (Item) -> Bool
+    /// "Needed below 5°" on a day colder than the main item manages alone.
+    var hint: String?
+    var toggle: (Item) -> Void
+
+    var body: some View {
+        FlowLayout(spacing: 8) {
+            ForEach(addOns) { addOn in
+                AddOnChip(item: addOn, isOn: isWorn(addOn), isEnabled: mainIsWorn) { toggle(addOn) }
+            }
+            if let hint {
+                Text(hint)
+                    .font(.footnote)
+                    .foregroundStyle(.textSecondary)
+                    .frame(minHeight: 44)
+            }
+        }
+        // Under the text: 16 padding + 44 thumbnail + 12 spacing.
+        .padding(.leading, 72)
+        .padding(.trailing, 16)
+        .padding(.top, -8)
+        .padding(.bottom, 4)
+    }
+}

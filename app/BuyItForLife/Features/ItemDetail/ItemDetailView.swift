@@ -11,6 +11,7 @@ struct ItemDetailView: View {
     @State private var showEdit = false
     @State private var showEditCare = false
     @State private var showMarkSold = false
+    @State private var showAddAddOn = false
     @State private var confirmDelete = false
     @State private var repairSheet: RepairSheetTarget?
     @State private var pieceSheet: PieceSheetTarget?
@@ -103,6 +104,7 @@ struct ItemDetailView: View {
 
     var body: some View {
         let stats = item.stats
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 hero
@@ -112,17 +114,26 @@ struct ItemDetailView: View {
                 costCard(stats)
                 statTiles(stats)
                 priceCard(stats)
+                if let main = item.addOnTo {
+                    AddOnOfCard(addOn: item, main: main).id("addons")
+                } else if item.canHaveAddOns || !(item.addOns ?? []).isEmpty {
+                    AddOnsCard(main: item) { showAddAddOn = true }.id("addons")
+                }
                 if item.isMultiPiece { pieceLog }
                 if !(item.repairs ?? []).isEmpty { repairsSection(stats) }
                 if item.hasCare { CareSection(item: item) { showEditCare = true } }
                 WearsPerMonthCard(months: stats.wearsPerMonth())
-                weatherCard
+                weatherCard.id("weather")
                 if !item.notes.isEmpty { notesCard }
                 actions
             }
             .padding(.horizontal, 16)
             .padding(.top, 8)
             .padding(.bottom, 40)
+        }
+        #if DEBUG
+        .modifier(DebugScrollTo(proxy: proxy))
+        #endif
         }
         .scrollIndicators(.hidden)
         .background(.appBackground)
@@ -156,6 +167,9 @@ struct ItemDetailView: View {
         }
         .sheet(isPresented: $showMarkSold) {
             MarkSoldView(item: item)
+        }
+        .sheet(isPresented: $showAddAddOn) {
+            AddAddOnSheet(main: item)
         }
         .sheet(item: $repairSheet) { target in
             switch target {
@@ -447,7 +461,19 @@ struct ItemDetailView: View {
 
     @ViewBuilder
     private var weatherCard: some View {
-        if item.isDailyDriver {
+        if let main = item.addOnTo {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Weather")
+                    .font(.rowTitle)
+                    .foregroundStyle(.textPrimary)
+                Text(item.addOnMinTempC.map {
+                    "Follows \(main.listName). With it attached, \(main.listName) is good down to \(Temperature.format(celsius: $0))."
+                } ?? "Follows \(main.listName)’s weather.")
+                    .font(.rowDetail)
+                    .foregroundStyle(.textSecondary)
+            }
+            .card()
+        } else if item.isDailyDriver {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Weather")
                     .font(.rowTitle)
@@ -475,6 +501,18 @@ struct ItemDetailView: View {
                     .font(.label)
                     .monospacedDigit()
                     .foregroundStyle(.textSecondary)
+                }
+                // "With Quilted lining: down to −5°".
+                ForEach(item.ownedAddOns.filter { ($0.addOnMinTempC ?? item.minTempC) < item.minTempC }) { addOn in
+                    HStack {
+                        Text("With \(addOn.listName)")
+                            .foregroundStyle(.textPrimary)
+                        Spacer()
+                        Text("down to \(Temperature.format(celsius: addOn.addOnMinTempC ?? item.minTempC))")
+                            .foregroundStyle(.textPrimary)
+                            .monospacedDigit()
+                    }
+                    .font(.rowDetail)
                 }
                 let chosen = WeatherConditions.options.filter { item.conditions.contains($0.condition) }
                 if !chosen.isEmpty {

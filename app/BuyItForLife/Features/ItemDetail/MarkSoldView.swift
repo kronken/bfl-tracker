@@ -10,6 +10,7 @@ struct MarkSoldView: View {
 
     @State private var priceText = ""
     @State private var soldDate = Date.now
+    @State private var askAboutAddOns = false
     @FocusState private var priceFocused: Bool
 
     private var priceCents: Int { Money.parseCents(priceText) ?? 0 }
@@ -107,8 +108,17 @@ struct MarkSoldView: View {
 
             Spacer(minLength: 0)
 
-            Button("Mark as sold", action: markSold)
-                .buttonStyle(.primary)
+            Button("Mark as sold") {
+                if item.ownedAddOns.isEmpty { markSold(addOnsSold: false) } else { askAboutAddOns = true }
+            }
+            .buttonStyle(.primary)
+            .confirmationDialog(addOnsQuestion, isPresented: $askAboutAddOns, titleVisibility: .visible) {
+                Button("Sold together") { markSold(addOnsSold: true) }
+                Button("Kept") { markSold(addOnsSold: false) }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Kept add-ons become items of their own.")
+            }
         }
         .padding(.horizontal, 16)
         .padding(.top, 20)
@@ -144,7 +154,25 @@ struct MarkSoldView: View {
         .accessibilityLabel(label)
     }
 
-    private func markSold() {
+    /// "Did Quilted lining go with it?"
+    private var addOnsQuestion: String {
+        let addOns = item.ownedAddOns
+        return addOns.count == 1 ? "Did \(addOns[0].listName) go with it?" : "Did its \(addOns.count) add-ons go with it?"
+    }
+
+    /// Sold together: the add-ons are sold the same day, their price included
+    /// in this sale. Kept: they become items of their own, since an add-on
+    /// can't be worn without its main item.
+    private func markSold(addOnsSold: Bool) {
+        for addOn in item.ownedAddOns {
+            if addOnsSold {
+                addOn.soldDate = max(soldDate, addOn.purchaseDate)
+                addOn.soldPriceCents = 0
+            } else {
+                addOn.addOnTo = nil
+                addOn.addOnMinTempC = nil
+            }
+        }
         item.soldDate = soldDate
         item.soldPriceCents = priceCents
         try? modelContext.save()

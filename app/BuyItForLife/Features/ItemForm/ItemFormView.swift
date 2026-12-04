@@ -34,6 +34,7 @@ struct ItemFormView: View {
     @State private var showNewCategory = false
     @State private var showNewType = false
     @State private var showNewCareAction = false
+    @State private var showMainPicker = false
     /// Bumped when the last occasion is tapped: it shakes instead.
     @State private var occasionRefusals = 0
     @FocusState private var focusedField: Field?
@@ -42,13 +43,19 @@ struct ItemFormView: View {
 
     @State private var initialDraft: ItemDraft
 
-    init(mode: Mode, scrollToCare: Bool = false, onSave: @escaping (Item) -> Void = { _ in }) {
+    /// - Parameter addOnTo: for a new item, starts it as an add-on of this item.
+    init(mode: Mode, addOnTo: Item? = nil, scrollToCare: Bool = false, onSave: @escaping (Item) -> Void = { _ in }) {
         self.mode = mode
         self.scrollToCare = scrollToCare
         self.onSave = onSave
-        let draft: ItemDraft = switch mode {
+        var draft: ItemDraft = switch mode {
         case .new: ItemDraft()
         case .edit(let item): ItemDraft(item: item)
+        }
+        if case .new = mode, let addOnTo {
+            draft.addOnToID = addOnTo.id
+            // Same kind of thing as its main item, until changed.
+            draft.categoryID = addOnTo.category?.id
         }
         _draft = State(initialValue: draft)
         _initialDraft = State(initialValue: draft)
@@ -77,8 +84,12 @@ struct ItemFormView: View {
                     itemSection
                     categorySection
                     if selectedCategory != nil { typeSection }
-                    occasionsSection
-                    weatherSection
+                    if !draft.hasAddOns && !draft.isSold { addOnSection.id("addon") }
+                    // An add-on follows its main item's occasions and weather.
+                    if !draft.isAddOn {
+                        occasionsSection
+                        weatherSection
+                    }
                     careSection.id("care")
                     notesSection
                     if draft.isSold { soldSection }
@@ -89,11 +100,14 @@ struct ItemFormView: View {
             }
             .onAppear {
                 if scrollToCare { proxy.scrollTo("care", anchor: .top) }
+                #if DEBUG
+                if let id = UserDefaults.standard.string(forKey: "debugScrollTo") { proxy.scrollTo(id, anchor: .top) }
+                #endif
             }
             }
             .scrollDismissesKeyboard(.interactively)
             .background(.appBackground)
-            .navigationTitle(isNew ? "New item" : "Edit item")
+            .navigationTitle(isNew ? (draft.isAddOn ? "New add-on" : "New item") : "Edit item")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -135,6 +149,12 @@ struct ItemFormView: View {
             StartJournalSheet(photo: draftImageContent, suggestedDate: editingItem?.createdAt ?? .now,
                               earliestDate: Calendar.current.startOfDay(for: draft.purchaseDate),
                               wearsAt: draftWears(at:)) { draft.journalStart = $0 }
+        }
+        .sheet(isPresented: $showMainPicker) {
+            AddOnMainPicker(candidates: mainCandidates, selectedID: draft.addOnToID) { main in
+                draft.addOnToID = main?.id
+                if main == nil { draft.addOnMinTempC = nil }
+            }
         }
         .sheet(isPresented: $showStorePicker) {
             StorePicker(selectedID: draft.storeID, item: draftImageContent) { draft.storeID = $0?.id }
@@ -390,9 +410,11 @@ struct ItemFormView: View {
                 RowDivider()
                 ToggleRow(label: "Favorite", detail: "Listed first on Today among similar items",
                           isOn: $draft.isFavorite)
-                RowDivider()
-                ToggleRow(label: "Daily driver", detail: "Pre-selected every day, any weather",
-                          isOn: $draft.isDailyDriver)
+                if !draft.isAddOn {
+                    RowDivider()
+                    ToggleRow(label: "Daily driver", detail: "Pre-selected every day, any weather",
+                              isOn: $draft.isDailyDriver)
+                }
                 RowDivider()
                 ToggleRow(label: "Inactive", detail: "Not suggested on Today. Still in Wardrobe and Insights.",
                           isOn: $draft.isInactive)
@@ -513,6 +535,63 @@ struct ItemFormView: View {
                     .foregroundStyle(draft.conditions.isEmpty ? .warning : .textSecondary)
             }
             .card()
+        }
+    }
+
+    // MARK: Add-on
+
+    private var selectedMain: Item? {
+        draft.addOnToID.flatMap { id in allItems.first { $0.id == id } }
+    }
+
+    /// Items this one can be an add-on of.
+    private var mainCandidates: [Item] {
+        allItems
+            .filter { main in
+                if let editing = editingItem { return editing.canBecomeAddOn(of: main) }
+                return main.canHaveAddOns
+            }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// "Add-on to" and, once one is picked, how much colder the main item can
+    /// then be worn.
+    private var addOnSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionLabel("Add-on")
+            VStack(spacing: 0) {
+                pickerRow("Add-on to", action: { showMainPicker = true }) {
+                    Text(selectedMain?.listName ?? "None")
+                        .foregroundStyle(selectedMain == nil ? .textTertiary : .textPrimary)
+                        .lineLimit(1)
+                }
+                if let main = selectedMain {
+                    RowDivider()
+                    FormRow(label: "Good down to",
+                            detail: "With it attached. Alone from \(Temperature.format(celsius: main.minTempC))") {
+                        HStack(spacing: 4) {
+                            stepButton("minus", label: "Colder", enabled: draft.canLowerAddOnMin(mainMin: main.minTempC)) {
+                                draft.lowerAddOnMin(mainMin: main.minTempC)
+                            }
+                            Text(draft.addOnMinTempC.map { Temperature.format(celsius: $0) } ?? "No change")
+                                .font(.number(.body))
+                                .foregroundStyle(draft.addOnMinTempC == nil ? .textSecondary : .textPrimary)
+                                .contentTransition(.numericText())
+                                .frame(minWidth: 72)
+                            stepButton("plus", label: "Warmer", enabled: draft.canRaiseAddOnMin(mainMin: main.minTempC)) {
+                                draft.raiseAddOnMin(mainMin: main.minTempC)
+                            }
+                        }
+                    }
+                }
+            }
+            .card(padding: nil)
+            Text(selectedMain == nil
+                 ? "Something only worn with another item, like a lining or liner gloves."
+                 : "Only worn with \(selectedMain?.listName ?? ""). Follows its weather and occasions.")
+                .font(.rowDetail)
+                .foregroundStyle(.textSecondary)
+                .padding(.horizontal, 4)
         }
     }
 
@@ -637,6 +716,7 @@ struct ItemFormView: View {
         await draft.apply(to: item)
         item.brand = selectedBrand
         item.store = draft.isGift ? nil : selectedStore
+        item.addOnTo = selectedMain
         startPatinaJournal(for: item)
         item.setCategory(selectedCategory)
         item.itemType = draft.typeID.flatMap { id in selectedCategory?.types?.first { $0.id == id } }

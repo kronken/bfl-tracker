@@ -33,6 +33,7 @@ enum DemoData {
         if UserDefaults.standard.bool(forKey: "demoCare") { insertTypesAndCare(into: container.mainContext) }
         if UserDefaults.standard.bool(forKey: "demoWearMix") { mixWears(in: container.mainContext) }
         if UserDefaults.standard.bool(forKey: "demoPatina") { insertPatina(into: container.mainContext) }
+        if UserDefaults.standard.bool(forKey: "demoAddOns") { insertAddOns(into: container.mainContext) }
         if isLarge { insertLargeWardrobe(into: container.mainContext) }
         try? container.mainContext.save()
         return container
@@ -241,6 +242,30 @@ enum DemoData {
             item.madeInCountryCode = assignment.madeIn
             item.size = assignment.size
         }
+    }
+
+    /// `-demoAddOns YES`: a lining for the rain shell that makes it good down
+    /// to −25°, and leather mittens with merino liners.
+    private static func insertAddOns(into context: ModelContext) {
+        let items = (try? context.fetch(FetchDescriptor<Item>())) ?? []
+        guard let shell = items.first(where: { $0.name == "Rain shell" }) else { return }
+        let lining = Item(name: "Quilted lining", starter: .outerwear, purchaseDate: date(2023, 10),
+                          purchasePriceCents: 9_000, priorWearCount: 34)
+        lining.tintHex = "#22262A"
+        lining.addOnMinTempC = -25
+        context.insert(lining)
+        lining.addOnTo = shell
+
+        let mittens = Item(name: "Leather mittens", starter: .accessories, purchaseDate: date(2022, 11),
+                           purchasePriceCents: 8_500, priorWearCount: 76, minTempC: -30, maxTempC: 0,
+                           conditions: [.snow, .wind, .cloudy, .sun])
+        mittens.tintHex = "#2A2018"
+        context.insert(mittens)
+        let liners = Item(name: "Merino liners", starter: .accessories, purchaseDate: date(2023, 12),
+                          purchasePriceCents: 3_500, priorWearCount: 20)
+        liners.tintHex = "#26241F"
+        context.insert(liners)
+        liners.addOnTo = mittens
     }
 
     /// `-demoStores YES`: made-up stores; most items get one, gifts never.

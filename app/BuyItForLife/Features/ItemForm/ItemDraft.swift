@@ -103,6 +103,15 @@ struct ItemDraft: Equatable {
         case empty
     }
 
+    /// `Item.id` of the main item when this is an add-on.
+    var addOnToID: UUID?
+    /// How cold the main item can be worn with this add-on; nil = no change.
+    var addOnMinTempC: Int?
+    /// The item has add-ons of its own, so it can't become one.
+    var hasAddOns = false
+
+    var isAddOn: Bool { addOnToID != nil }
+
     var isSold = false
     var soldPriceText = ""
     var soldDate = Date.now
@@ -142,6 +151,9 @@ struct ItemDraft: Equatable {
         photo = DraftPhoto(item: item)
         tracksPatina = item.tracksPatina
         hasPatinaEntries = !(item.patinaEntries ?? []).isEmpty
+        addOnToID = item.addOnTo?.id
+        addOnMinTempC = item.addOnMinTempC
+        hasAddOns = !(item.addOns ?? []).isEmpty
         if let soldDate = item.soldDate {
             isSold = true
             self.soldDate = soldDate
@@ -170,6 +182,23 @@ struct ItemDraft: Equatable {
     mutating func lowerMax() { if canLowerMax { maxTempC -= Self.tempStep } }
     mutating func raiseMax() { maxTempC = min(Self.tempHighest, maxTempC + Self.tempStep) }
 
+    // MARK: Add-on warmth: below the main item's lowest, in 5° steps
+
+    func canLowerAddOnMin(mainMin: Int) -> Bool { (addOnMinTempC ?? mainMin) - Self.tempStep >= Self.tempLowest }
+    func canRaiseAddOnMin(mainMin: Int) -> Bool { addOnMinTempC != nil }
+
+    mutating func lowerAddOnMin(mainMin: Int) {
+        guard canLowerAddOnMin(mainMin: mainMin) else { return }
+        addOnMinTempC = min(addOnMinTempC ?? mainMin, mainMin) - Self.tempStep
+    }
+
+    /// Back up to the main item's own lowest means no change.
+    mutating func raiseAddOnMin(mainMin: Int) {
+        guard let current = addOnMinTempC else { return }
+        let next = current + Self.tempStep
+        addOnMinTempC = next >= mainMin ? nil : next
+    }
+
     // MARK: Saving
 
     /// Writes the draft to `item`. Async because switching between original
@@ -184,7 +213,9 @@ struct ItemDraft: Equatable {
         item.boughtSecondHand = boughtSecondHand
         item.isGift = isGift
         item.isFavorite = isFavorite
-        item.isDailyDriver = isDailyDriver
+        // An add-on is worn only with its main item, never by default.
+        item.isDailyDriver = isDailyDriver && !isAddOn
+        item.addOnMinTempC = isAddOn ? addOnMinTempC : nil
         item.isInactive = isInactive
         item.isMultiPiece = isMultiPiece
         item.minTempC = minTempC

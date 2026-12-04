@@ -34,7 +34,7 @@ nonisolated extension InsightContext {
     }
 
     /// Owned, worn on purpose (not daily drivers or inactive items).
-    var clothes: [InsightItem] { owned.filter { !$0.isDailyDriver && !$0.isInactive } }
+    var clothes: [InsightItem] { owned.filter { !$0.isDailyDriver && !$0.isInactive && !$0.isAddOn } }
 
     /// The temperature to compare against for tomorrow.
     var tomorrowTempC: Double? { tomorrow.map { ($0.lowC + $0.highC) / 2 } }

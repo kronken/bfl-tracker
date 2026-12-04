@@ -171,7 +171,7 @@ extension Item {
         InsightItem(
             id: id, name: listName, categoryID: category?.id, categoryName: categoryName, typeID: itemType?.id,
             typeName: itemType?.name, isFavorite: isFavorite, isDailyDriver: isDailyDriver,
-            isGift: isGift, isSecondHand: boughtSecondHand, isInactive: isInactive, createdAt: createdAt,
+            isGift: isGift, isSecondHand: boughtSecondHand, isInactive: isInactive, isAddOn: isAddOn, createdAt: createdAt,
             stats: stats, brand: brand?.name, brandCountry: brand?.countryCode, madeIn: madeInCountryCode,
             minTempC: minTempC, maxTempC: maxTempC, conditions: conditions,
             repairs: (repairs ?? []).map { InsightItem.Repair(name: $0.name, date: $0.date, cents: $0.priceCents) },
