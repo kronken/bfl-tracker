@@ -90,6 +90,8 @@ nonisolated struct WardrobeFacts: Sendable {
     var brandID: UUID?
     var madeInCountryCode: String?
     var storeID: UUID?
+    /// Occasions it's worn for; none tagged counts as the built-in Everyday.
+    var occasionIDs: Set<UUID> = []
 
     var acquisition: Acquisition {
         if isGift { return .gift }
@@ -99,18 +101,19 @@ nonisolated struct WardrobeFacts: Sendable {
 
 /// The Wardrobe's filter sheet. Lives for the session only.
 nonisolated struct WardrobeFilters: Equatable, Sendable {
-    enum Facet: Hashable, Sendable { case acquisition, brand, madeIn, store }
+    enum Facet: Hashable, Sendable { case acquisition, brand, madeIn, store, occasion }
 
     var acquisition: Acquisition = .any
     var brandID: UUID?
     var madeInCountryCode: String?
     var storeID: UUID?
+    var occasionID: UUID?
 
     var isEmpty: Bool { activeCount == 0 }
 
     var activeCount: Int {
         (acquisition == .any ? 0 : 1) + (brandID == nil ? 0 : 1)
-            + (madeInCountryCode == nil ? 0 : 1) + (storeID == nil ? 0 : 1)
+            + (madeInCountryCode == nil ? 0 : 1) + (storeID == nil ? 0 : 1) + (occasionID == nil ? 0 : 1)
     }
 
     /// True if the item passes every filter, leaving out `ignoring` so a
@@ -120,6 +123,7 @@ nonisolated struct WardrobeFilters: Equatable, Sendable {
         if ignoring != .brand, let brandID, facts.brandID != brandID { return false }
         if ignoring != .madeIn, let madeInCountryCode, facts.madeInCountryCode != madeInCountryCode { return false }
         if ignoring != .store, let storeID, facts.storeID != storeID { return false }
+        if ignoring != .occasion, let occasionID, !facts.occasionIDs.contains(occasionID) { return false }
         return true
     }
 
@@ -133,11 +137,24 @@ nonisolated struct WardrobeFilters: Equatable, Sendable {
         }
         return counts
     }
+
+    /// The same for a facet an item can have several values of (occasions).
+    static func counts<Value: Hashable>(_ facts: [WardrobeFacts], filters: WardrobeFilters, facet: Facet,
+                                        values: (WardrobeFacts) -> Set<Value>) -> [Value: Int] {
+        var counts: [Value: Int] = [:]
+        for fact in facts where filters.matches(fact, ignoring: facet) {
+            for v in values(fact) { counts[v, default: 0] += 1 }
+        }
+        return counts
+    }
 }
 
 extension Item {
-    var wardrobeFacts: WardrobeFacts {
+    /// - Parameter builtInID: the built-in Everyday occasion, which untagged
+    ///   items count as. An add-on follows its main item's occasions.
+    func wardrobeFacts(builtInID: UUID?) -> WardrobeFacts {
         WardrobeFacts(isGift: isGift, boughtSecondHand: boughtSecondHand, brandID: brand?.id,
-                      madeInCountryCode: madeInCountryCode, storeID: store?.id)
+                      madeInCountryCode: madeInCountryCode, storeID: store?.id,
+                      occasionIDs: (addOnTo ?? self).occasionIDs(builtInID: builtInID))
     }
 }

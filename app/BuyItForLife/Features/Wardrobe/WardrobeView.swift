@@ -21,6 +21,7 @@ struct WardrobeView: View {
     @Query private var brands: [Brand]
     @Query private var categories: [ClothingCategory]
     @Query private var stores: [Store]
+    @Query private var occasions: [Occasion]
 
     /// Remembered on this device.
     @AppStorage("wardrobeSort") private var sort: WardrobeSort = .newest
@@ -78,7 +79,7 @@ struct WardrobeView: View {
             typeFilter = .all
             // Keep a brand, country or store only if it has items in the new tab.
             guard shelf != .toSell else { return }
-            let facts = onShelf.map(\.wardrobeFacts)
+            let facts = onShelf.map { $0.wardrobeFacts(builtInID: builtInOccasionID) }
             if let id = filters.brandID, !facts.contains(where: { $0.brandID == id }) { filters.brandID = nil }
             if let code = filters.madeInCountryCode, !facts.contains(where: { $0.madeInCountryCode == code }) {
                 filters.madeInCountryCode = nil
@@ -92,8 +93,12 @@ struct WardrobeView: View {
         .onChange(of: stores.map(\.id)) {
             if let id = filters.storeID, !stores.contains(where: { $0.id == id }) { filters.storeID = nil }
         }
+        .onChange(of: occasions.map(\.id)) {
+            if let id = filters.occasionID, !occasions.contains(where: { $0.id == id }) { filters.occasionID = nil }
+        }
         .sheet(item: $filterSheet) { request in
-            WardrobeFilterSheet(facts: unfiltered.map(\.wardrobeFacts), brands: brands, stores: stores,
+            WardrobeFilterSheet(facts: unfiltered.map { $0.wardrobeFacts(builtInID: builtInOccasionID) },
+                                brands: brands, stores: stores, occasions: OccasionRules.sorted(occasions.map(\.info)),
                                 filters: $filters.animation(.snappy(duration: 0.2)), initialFacet: request.facet)
         }
         #if DEBUG
@@ -117,6 +122,10 @@ struct WardrobeView: View {
             if let name = defaults.string(forKey: "wardrobeBrand") { filters.brandID = brands.first { $0.name == name }?.id }
             if let name = defaults.string(forKey: "wardrobeStore") { filters.storeID = stores.first { $0.name == name }?.id }
             if let code = defaults.string(forKey: "wardrobeMadeIn") { filters.madeInCountryCode = code }
+            // `-wardrobeOccasion <name>` filters by that occasion.
+            if let name = defaults.string(forKey: "wardrobeOccasion") {
+                filters.occasionID = occasions.first { $0.name == name }?.id
+            }
             if let raw = defaults.string(forKey: "wardrobeAcquisition"), let value = Acquisition(rawValue: raw) {
                 filters.acquisition = value
             }
@@ -168,12 +177,16 @@ struct WardrobeView: View {
     /// The selected brand and store; renamed ones show their new names.
     private var selectedBrand: Brand? { filters.brandID.flatMap { id in brands.first { $0.id == id } } }
     private var selectedStore: Store? { filters.storeID.flatMap { id in stores.first { $0.id == id } } }
+    private var selectedOccasion: Occasion? { filters.occasionID.flatMap { id in occasions.first { $0.id == id } } }
+    /// Untagged items count as this occasion (Everyday).
+    private var builtInOccasionID: UUID? { OccasionRules.builtIn(occasions.map(\.info))?.id }
 
     /// This tab's items that pass the filter sheet. To sell has no filter
     /// row, so the filters don't apply there.
     private var inFilters: [Item] {
         guard !filters.isEmpty, shelf != .toSell else { return onShelf }
-        return onShelf.filter { filters.matches($0.wardrobeFacts) }
+        let builtInID = builtInOccasionID
+        return onShelf.filter { filters.matches($0.wardrobeFacts(builtInID: builtInID)) }
     }
 
     /// What the grid would show without the filter sheet: what it counts from.
@@ -334,6 +347,11 @@ struct WardrobeView: View {
                     if let store = selectedStore {
                         FilterToken(title: store.name, spokenTitle: "store \(store.name)") {
                             withAnimation(.snappy(duration: 0.2)) { filters.storeID = nil }
+                        }
+                    }
+                    if let occasion = selectedOccasion {
+                        FilterToken(title: occasion.name, spokenTitle: "occasion \(occasion.name)") {
+                            withAnimation(.snappy(duration: 0.2)) { filters.occasionID = nil }
                         }
                     }
                     Button("Clear") { withAnimation(.snappy(duration: 0.2)) { filters = WardrobeFilters() } }

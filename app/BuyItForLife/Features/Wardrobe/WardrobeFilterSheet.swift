@@ -108,6 +108,8 @@ struct WardrobeFilterSheet: View {
     var facts: [WardrobeFacts]
     var brands: [Brand]
     var stores: [Store]
+    /// All occasions, in order; the section shows only when there are several.
+    var occasions: [OccasionInfo]
     @Binding var filters: WardrobeFilters
     /// Opens one of the lists straight away (debug launch argument).
     var initialFacet: WardrobeFilters.Facet?
@@ -115,14 +117,15 @@ struct WardrobeFilterSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var path: [WardrobeFilters.Facet]
 
-    init(facts: [WardrobeFacts], brands: [Brand], stores: [Store], filters: Binding<WardrobeFilters>,
-         initialFacet: WardrobeFilters.Facet? = nil) {
+    init(facts: [WardrobeFacts], brands: [Brand], stores: [Store], occasions: [OccasionInfo],
+         filters: Binding<WardrobeFilters>, initialFacet: WardrobeFilters.Facet? = nil) {
         self.facts = facts
         self.brands = brands
         self.stores = stores
+        self.occasions = occasions
         _filters = filters
         self.initialFacet = initialFacet
-        _path = State(initialValue: initialFacet.flatMap { $0 == .acquisition ? nil : [$0] } ?? [])
+        _path = State(initialValue: initialFacet.flatMap { $0 == .acquisition || $0 == .occasion ? nil : [$0] } ?? [])
     }
 
     var body: some View {
@@ -136,6 +139,23 @@ struct WardrobeFilterSheet: View {
                                 let count = option == .any ? counts.values.reduce(0, +) : counts[option] ?? 0
                                 Chip(title: "\(option.title) \(count.formatted())", isOn: filters.acquisition == option) {
                                     withAnimation(.snappy(duration: 0.2)) { filters.acquisition = option }
+                                }
+                            }
+                        }
+                    }
+                    if occasions.count > 1 {
+                        section("Worn for") {
+                            let counts = WardrobeFilters.counts(facts, filters: filters, facet: .occasion) { $0.occasionIDs }
+                            let total = facts.count { filters.matches($0, ignoring: .occasion) }
+                            FlowLayout(spacing: 8) {
+                                Chip(title: "Any \(total.formatted())", isOn: filters.occasionID == nil) {
+                                    withAnimation(.snappy(duration: 0.2)) { filters.occasionID = nil }
+                                }
+                                ForEach(occasions) { occasion in
+                                    Chip(title: "\(occasion.name) \((counts[occasion.id] ?? 0).formatted())",
+                                         isOn: filters.occasionID == occasion.id) {
+                                        withAnimation(.snappy(duration: 0.2)) { filters.occasionID = occasion.id }
+                                    }
                                 }
                             }
                         }
@@ -279,7 +299,7 @@ struct WardrobeFilterSheet: View {
                              total: total, selectedID: filters.storeID?.uuidString) { id in
                 filters.storeID = id.flatMap(UUID.init(uuidString:))
             }
-        case .acquisition:
+        case .acquisition, .occasion:
             EmptyView()
         }
     }

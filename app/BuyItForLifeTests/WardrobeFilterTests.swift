@@ -50,6 +50,20 @@ struct WardrobeFilterTests {
         #expect(stores == [store: 1])
     }
 
+    @Test func occasionsMatchAnyOfAnItemsOccasions() {
+        let office = UUID(), gym = UUID(), everyday = UUID()
+        var filters = WardrobeFilters()
+        filters.occasionID = office
+        #expect(filters.activeCount == 1)
+        #expect(filters.matches(WardrobeFacts(occasionIDs: [everyday, office])))
+        #expect(!filters.matches(WardrobeFacts(occasionIDs: [gym])))
+        let all = [WardrobeFacts(occasionIDs: [everyday, office]), WardrobeFacts(occasionIDs: [everyday]),
+                   WardrobeFacts(occasionIDs: [gym])]
+        // Each item counts once for every occasion it has.
+        let counts = WardrobeFilters.counts(all, filters: filters, facet: .occasion) { $0.occasionIDs }
+        #expect(counts == [everyday: 2, office: 1, gym: 1])
+    }
+
     private struct Entry { var name: String; var day: Int; var cost: Int; var wears: Int }
 
     private func order(_ sort: WardrobeSort, _ entries: [Entry]) -> [String] {
