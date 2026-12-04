@@ -1,3 +1,4 @@
+import Combine
 import StoreKit
 import SwiftData
 import SwiftUI
@@ -16,6 +17,8 @@ struct TodayView: View {
     @Query private var categories: [ClothingCategory]
 
     @State private var selectedDay = Calendar.current.startOfDay(for: .now)
+    /// "Today" when the app last looked; a different value means a new day began.
+    @State private var lastSeenToday = Calendar.current.startOfDay(for: .now)
     @State private var pastWeather: WeatherSnapshot?
     @State private var showPicker = false
     @State private var showCityChoice = false
@@ -90,9 +93,12 @@ struct TodayView: View {
         .onChange(of: scenePhase) {
             guard scenePhase == .active else { return }
             // A new day may have started while the app was in the background.
-            if !calendar.isDateInToday(selectedDay), selectedDay > calendar.startOfDay(for: .now) {
-                selectedDay = calendar.startOfDay(for: .now)
-            }
+            rollOverDay()
+            Task { await weather.refreshToday(locationSetting: settings.weatherLocation) }
+        }
+        // Midnight passed with the app open.
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: DispatchQueue.main)) { _ in
+            guard rollOverDay() else { return }
             Task { await weather.refreshToday(locationSetting: settings.weatherLocation) }
         }
         .sheet(isPresented: $showPicker) {
@@ -116,6 +122,17 @@ struct TodayView: View {
     }
 
     // MARK: Day
+
+    /// Moves to the new day if the date changed; true if it did.
+    @discardableResult
+    private func rollOverDay() -> Bool {
+        let now = Date.now
+        let newDay = DayRollover.day(selected: selectedDay, lastSeenToday: lastSeenToday, now: now, calendar: calendar)
+        lastSeenToday = calendar.startOfDay(for: now)
+        guard let newDay else { return false }
+        selectedDay = newDay
+        return true
+    }
 
     private var dayKey: String { DayKey.make(for: selectedDay) }
     private var isToday: Bool { calendar.isDateInToday(selectedDay) }
